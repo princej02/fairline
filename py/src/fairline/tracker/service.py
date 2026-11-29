@@ -310,8 +310,9 @@ def summary(conn: psycopg.Connection, n_boot: int = 2000) -> dict:
     if not rows:
         return {"bets": 0}
     days = np.array([r[1].date().isoformat() for r in rows])
-    clv = np.array([np.nan if r[7] is None else r[7] for r in rows])
-    ex = np.array([np.nan if r[8] is None else r[8] for r in rows])
+    # A void bet was never a live wager (cancelled fixture, or voided by hand): no CLV or edge.
+    clv = np.array([np.nan if r[7] is None or r[3] == "void" else r[7] for r in rows])
+    ex = np.array([np.nan if r[8] is None or r[3] == "void" else r[8] for r in rows])
     settled = [r for r in rows if r[3] in ("won", "lost")]
     staked = sum(r[2] for r in settled)
     pnl = sum(r[4] or 0 for r in settled)

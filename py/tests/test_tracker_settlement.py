@@ -57,7 +57,7 @@ def team(conn, name):
 
 
 _pairs = iter([("Fulham", "Arsenal"), ("Everton", "Man United"), ("Arsenal", "Man United"), ("Fulham", "Everton"),
-               ("Everton", "Fulham"), ("Man United", "Arsenal"), ("Arsenal", "Fulham"), ("Man United", "Everton"), ("Everton", "Arsenal"), ("Fulham", "Man United")])  # fmt: skip
+               ("Everton", "Fulham"), ("Man United", "Arsenal"), ("Arsenal", "Fulham"), ("Man United", "Everton"), ("Everton", "Arsenal"), ("Fulham", "Man United"), ("Man United", "Fulham"), ("Arsenal", "Everton")])  # fmt: skip
 
 
 def fixture(conn, ko):
@@ -179,3 +179,19 @@ def test_cancelled_leg_voids_and_the_acca_runs_on_the_rest(conn):
     T.refresh(conn, CFG, now=SUN + 3 * H)
     st, pnl, legs = state(conn, b)
     assert st == "won" and pnl == pytest.approx(10 * (1.8 - 1)) and [r for r, _ in legs] == ["void", "won"]
+
+
+def test_void_bets_drop_out_of_clv_and_pnl(conn):
+    ev, other = fixture(conn, SAT), fixture(conn, SAT)
+    keep, gone = bet(conn, [(ev, 2.1)]), bet(conn, [(other, 2.1)])
+    close_1x2(conn, ev, SAT - 10 * timedelta(minutes=1))
+    close_1x2(conn, other, SAT - 10 * timedelta(minutes=1))
+    finish(conn, ev, 1, 0)
+    finish(conn, other, 1, 0)
+    T.refresh(conn, CFG, now=SAT + 3 * H)
+    conn.execute("UPDATE tracked_bet SET status = 'void', pnl = 0 WHERE id = %s", (gone,))
+    conn.commit()
+    s = T.summary(conn, n_boot=50)
+    assert s["bets"] == 2 and s["settled"] == 1 and s["pnl"] == pytest.approx(11.0)
+    assert s["clv"]["n"] == 1 and s["clv_by_book"]["williamhill"]["n"] == 1
+    assert state(conn, keep)[0] == "won"
