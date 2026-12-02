@@ -6,6 +6,7 @@ import { useAccaSlip } from "./AccaSlip";
 
 const LINKS = [
   { href: "/", label: "Value board" },
+  { href: "/lines", label: "Line Lab" },
   { href: "/tracker", label: "Tracker" },
   { href: "/acca", label: "Acca builder" },
   { href: "/backtests", label: "Backtests" },

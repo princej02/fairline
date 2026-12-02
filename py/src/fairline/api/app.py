@@ -7,6 +7,7 @@ Decision support only. No endpoint places a bet; /api/bets records bets you plac
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from datetime import date as Date
 from typing import Annotated
 
@@ -17,6 +18,7 @@ from fairline.api import schemas as S
 from fairline.api import services as svc
 from fairline.core import db
 from fairline.core.config import Config, get_config
+from fairline.edge import lines
 from fairline.tracker import evidence as ev
 from fairline.tracker import service as tracker
 
@@ -80,6 +82,11 @@ def odds(event_id: int, conn: Conn, config: Cfg, market: str = "1X2", line: floa
     if market == "OU" and line is None:
         line = 2.5
     return svc.odds_series(conn, config, event_id, market, line)
+
+
+@app.get("/api/lines", response_model=S.LinesOut)
+def line_lab(conn: Conn, config: Cfg):
+    return svc.lines_out(lines.build(conn, config, datetime.now(UTC)), config)
 
 
 @app.post("/api/acca", response_model=S.AccaOut)

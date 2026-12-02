@@ -514,3 +514,41 @@ def backtests(conn: psycopg.Connection) -> list[S.BacktestListItem]:
 def backtest(conn: psycopg.Connection, run_id: int) -> S.BacktestOut | None:
     r = conn.execute("SELECT id, started_at, config, metrics FROM backtest_run WHERE id = %s", (run_id,)).fetchone()
     return None if r is None else S.BacktestOut(id=r[0], started_at=r[1], config=r[2], metrics=r[3] or {})
+
+
+def lines_out(x, config: Config) -> S.LinesOut:
+    st = config.settings
+    return S.LinesOut(
+        now=x.now,
+        fresh_minutes=st.line_lab.fresh_minutes,
+        stale_minutes=st.line_lab.stale_minutes,
+        combo_margin=st.line_lab.combo_margin,
+        min_ev=st.edge.min_ev,
+        suggestions=[
+            S.LineSuggestion(
+                event_id=g.candidate.event_id, label=g.candidate.label, competition=g.competition,
+                starts_at=g.candidate.starts_at, market=g.candidate.market, line=g.candidate.line,
+                selection=g.candidate.selection, bookmaker=g.candidate.bookmaker, price=g.candidate.price,
+                effective_price=g.candidate.effective_price, ref_book=g.candidate.ref_book, p_ref=g.candidate.p_ref,
+                ev=g.candidate.ev_vs_ref, stake_pct=g.stake.stake,
+                stake_amount=round(g.stake.stake * st.tracker.bankroll, 2), capped_by=list(g.stake.capped_by),
+                polled_at=g.polled_at, book_updated_at=g.candidate.odds_ts, freshness=g.freshness,
+            )
+            for g in x.suggestions
+        ],
+        matches=[
+            S.LineMatch(
+                **{k: getattr(m, k) for k in S.LineMatch.model_fields if k != "combos"},
+                combos=[
+                    S.LineCombo(
+                        family=c.combo.family, result=c.combo.result, other=c.combo.other, p=c.combo.p,
+                        p_independent=c.combo.p_independent, break_even=c.combo.break_even,
+                        min_price=c.min_price, experimental=c.experimental,
+                    )
+                    for c in m.combos
+                ],
+            )
+            for m in x.matches
+        ],
+        next_polls=[S.NextPoll(at=t, competition=c, kind=k) for t, c, k in x.next_polls],
+    )  # fmt: skip

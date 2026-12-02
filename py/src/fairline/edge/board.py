@@ -144,8 +144,10 @@ def evaluate(
     quotes: dict[tuple[int, str, float | None], list[Quote]],
     s: EdgeSettings,
     exchanges: set[str],
+    require_model: bool = True,
 ) -> tuple[list[Candidate], dict[str, int]]:
-    """Every price at a bettable book with model, reference and flags attached. No selection."""
+    """Every price at a bettable book with model, reference and flags attached. No selection.
+    require_model=False keeps prices with no model prediction (p_model is NaN): sharp-price use only."""
     ev_info = {e.event_id: e for e in events}
     model = {(p.event_id, p.market, p.line, p.selection): p for p in probs}
     cands: list[Candidate] = []
@@ -189,7 +191,9 @@ def evaluate(
             for sel, price in snap.prices.items():
                 mp = model.get((event_id, market, line, sel))
                 if mp is None:
-                    continue
+                    if require_model:
+                        continue
+                    mp = ModelProb(event_id, market, line, sel, float("nan"))
                 eff = exchange_effective_odds(price, s.betfair_commission) if book in exchanges else price
                 flags = list(ref_flags)
                 p_ref = ref_p[sel] if ref_p else None
@@ -226,7 +230,7 @@ def evaluate(
                         ev_vs_ref=None if p_ref is None else p_ref * eff - 1,
                         ev_vs_ref_conservative=None if p_rc is None else p_rc * eff - 1,
                         ev_conservative=ev_cons,
-                        kelly_full=full_kelly(binary_outcome(mp.p), eff),
+                        kelly_full=full_kelly(binary_outcome(mp.p), eff) if mp.p == mp.p else 0.0,
                         prediction_id=mp.prediction_id,
                         slate=info.slate,
                         flags=flags,
