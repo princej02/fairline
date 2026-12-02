@@ -23,6 +23,7 @@ from fairline.backtest import metrics as M
 from fairline.backtest.data import outcome
 from fairline.core.config import Config
 from fairline.edge.devig import IncompleteMarket, Quote, Snapshot, exchange_effective_odds, reference_fair
+from fairline.tracker.evidence import rules_fingerprint
 
 
 @dataclass
@@ -140,6 +141,7 @@ def log_bet(
     source: str = "manual",
     suggested_stake_pct: float | None = None,
     notes: str | None = None,
+    is_test: bool = False,
 ) -> int:
     if not legs:
         raise ValueError("a bet needs at least one leg")
@@ -161,8 +163,8 @@ def log_bet(
         bet_id = conn.execute(
             """
             INSERT INTO tracked_bet (placed_at, bookmaker_id, stake, price, status, notes, strategy, source,
-              suggested_stake_pct, bankroll)
-            VALUES (%s, %s, %s, %s, 'open', %s, %s, %s, %s, %s) RETURNING id
+              suggested_stake_pct, bankroll, is_test, rules)
+            VALUES (%s, %s, %s, %s, 'open', %s, %s, %s, %s, %s, %s, %s) RETURNING id
             """,
             (
                 placed_at,
@@ -174,6 +176,8 @@ def log_bet(
                 source,
                 suggested_stake_pct,
                 config.settings.tracker.bankroll,
+                is_test,
+                rules_fingerprint(config.settings.edge),
             ),
         ).fetchone()[0]
         for n, lg in enumerate(legs, 1):

@@ -453,7 +453,7 @@ def bets(conn: psycopg.Connection) -> list[S.BetOut]:
                b.suggested_stake_pct, b.notes,
                l.leg_no, l.event_id, h.name || ' v ' || a.name, m.code, m.line::float, l.selection, l.price::float,
                l.effective_price::float, l.ref_book, l.ref_fair_prob, l.execution_edge, l.close_fair_prob, l.clv, l.result,
-               l.ref_source_line::float, l.close_source_line::float, l.clv_note
+               l.ref_source_line::float, l.close_source_line::float, l.clv_note, b.is_test
         FROM tracked_bet b LEFT JOIN bookmaker bk ON bk.id = b.bookmaker_id
         JOIN tracked_bet_leg l ON l.bet_id = b.id JOIN market m ON m.id = l.market_id JOIN event e ON e.id = l.event_id
         JOIN participant h ON h.id = e.home_id JOIN participant a ON a.id = e.away_id
@@ -475,6 +475,7 @@ def bets(conn: psycopg.Connection) -> list[S.BetOut]:
                 source=r[8],
                 suggested_stake_pct=r[9],
                 notes=r[10],
+                is_test=r[28],
                 legs=[],
             )
         out[r[0]].legs.append(

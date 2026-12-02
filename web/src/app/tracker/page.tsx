@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
+import { EvidenceCard } from "@/components/EvidenceCard";
 import { Badge, Card, ErrorBox, Loading, Stat } from "@/components/ui";
 import { api, type Bet, type CI } from "@/lib/api";
 import { book, money, odds, pct, selectionLabel, signedPct } from "@/lib/format";
@@ -20,6 +21,7 @@ export default function TrackerPage() {
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["bets"] });
     qc.invalidateQueries({ queryKey: ["tracker-summary"] });
+    qc.invalidateQueries({ queryKey: ["tracker-evidence"] });
   };
   const refresh = useMutation({ mutationFn: api.refreshBets, onSuccess: invalidate });
   const voidBet = useMutation({ mutationFn: api.voidBet, onSuccess: invalidate });
@@ -56,8 +58,10 @@ export default function TrackerPage() {
         </div>
       )}
       <p className="text-xs text-muted">
-        ROI needs hundreds of bets to mean anything at these odds; CLV converges far faster. Judge the strategy on CLV first.
+        The 95% ranges above are not safe to re-check after every matchday and act on. Use the evidence scores below for that.
       </p>
+
+      <EvidenceCard />
 
       {s && Object.keys(s.clv_by_book).length > 0 && (
         <Card title="CLV by bookmaker">
@@ -131,6 +135,7 @@ function BetRow({ b, cur, onVoid }: { b: Bet; cur: string; onVoid: () => void })
           </div>
         ))}
         {multi && <Badge tone="accent">{b.legs.length}-leg acca</Badge>}
+        {b.is_test && <Badge tone="warn">test</Badge>}
         {meta && <div className="text-xs text-muted">{meta}</div>}
         {b.notes && <div className="max-w-72 truncate text-xs text-muted" title={b.notes}>{b.notes}</div>}
       </td>

@@ -34,6 +34,7 @@ export function LogBetModal({ draft, books, currency, onClose }: { draft: LogBet
   const [stake, setStake] = useState(String(draft.stake));
   const [placedAt, setPlacedAt] = useState(toLocalInput(draft.placed_at));
   const [notes, setNotes] = useState("");
+  const [isTest, setIsTest] = useState(false);
   const [saved, setSaved] = useState<Bet | null>(null);
 
   const m = useMutation({
@@ -42,6 +43,7 @@ export function LogBetModal({ draft, books, currency, onClose }: { draft: LogBet
       setSaved(bet);
       qc.invalidateQueries({ queryKey: ["bets"] });
       qc.invalidateQueries({ queryKey: ["tracker-summary"] });
+      qc.invalidateQueries({ queryKey: ["tracker-evidence"] });
     },
   });
 
@@ -56,6 +58,7 @@ export function LogBetModal({ draft, books, currency, onClose }: { draft: LogBet
       source: "board",
       suggested_stake_pct: draft.suggested_stake_pct,
       notes: notes || null,
+      is_test: isTest,
     });
   };
 
@@ -109,6 +112,10 @@ export function LogBetModal({ draft, books, currency, onClose }: { draft: LogBet
             <label className="col-span-2 flex flex-col gap-1">
               <span className="text-muted">Notes</span>
               <input value={notes} onChange={(e) => setNotes(e.target.value)} className="rounded border border-line bg-panel-2 px-2 py-1.5" />
+            </label>
+            <label className="col-span-2 flex items-center gap-2">
+              <input type="checkbox" checked={isTest} onChange={(e) => setIsTest(e.target.checked)} />
+              <span>Test bet <span className="text-xs text-muted">(never counts as evidence)</span></span>
             </label>
             <div className="col-span-2 text-xs text-muted">
               Suggested: <span className="num">{odds(draft.price)}</span> at {book(draft.bookmaker)}, stake{" "}
