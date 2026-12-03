@@ -65,11 +65,13 @@ def size(
     max_match: float,
     max_slate: float,
     open_exposure: float = 0.0,
+    open_by_event: dict[int, float] | None = None,
 ) -> list[Stake]:
     """Apply fractional Kelly, then per-bet, per-match and per-slate caps, in that order.
 
     bets: (key, event_id, slate, full_kelly_fraction).
     open_exposure: stakes already placed and unsettled, which use up the slate cap first.
+    open_by_event: the same per match, which uses up that match's cap.
     A binding match/slate cap scales every stake in its group by the same factor; no bet is
     dropped in favour of another because of list order.
     """
@@ -81,18 +83,20 @@ def size(
             s, caps = max_stake, ("bet",)
         out.append(Stake(key, ev, slate, k, s, caps))
 
-    def scale(key_of, limit: float, name: str) -> None:
+    opened = open_by_event or {}
+
+    def scale(key_of, limit_of, name: str) -> None:
         groups: dict = defaultdict(list)
         for i, st in enumerate(out):
             groups[key_of(st)].append(i)
-        limit = max(limit, 0.0)
-        for members in groups.values():
+        for group, members in groups.items():
+            limit = max(limit_of(group), 0.0)
             total = sum(out[i].stake for i in members)
             if total > limit and total > 0:
                 f = limit / total
                 for i in members:
                     out[i] = replace(out[i], stake=out[i].stake * f, capped_by=out[i].capped_by + (name,))
 
-    scale(lambda st: st.event_id, max_match, "match")
-    scale(lambda st: st.slate, max_slate - open_exposure, "slate")
+    scale(lambda st: st.event_id, lambda ev: max_match - opened.get(ev, 0.0), "match")
+    scale(lambda st: st.slate, lambda _: max_slate - open_exposure, "slate")
     return out

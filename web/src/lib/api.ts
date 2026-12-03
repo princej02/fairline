@@ -275,7 +275,25 @@ export interface LineMatch {
   no_combos: string | null;
 }
 
+export interface TypedPrice { event_id: number; family: LineCombo["family"]; result: LineCombo["result"]; other: LineCombo["other"]; price: number }
+
+export interface ComboPick extends TypedPrice {
+  label: string;
+  competition: string;
+  starts_at: string;
+  polled_at: string;
+  p: number;
+  p_cautious: number;
+  min_price: number;
+  stake_pct: number;
+  stake_amount: number;
+  capped_by: string[];
+  instead_of_single: boolean;
+}
+
 export interface Lines {
+  stake_round_to: number;
+  combo_picks: ComboPick[];
   now: string;
   fresh_minutes: number;
   stale_minutes: number;
@@ -382,7 +400,8 @@ export const api = {
   refreshBets: () => request<{ clv_filled: number; settled: number }>("/api/bets/refresh", { method: "POST" }),
   voidBet: (id: number) => request<Bet>(`/api/bets/${id}/void`, { method: "POST" }),
   trackerSummary: () => request<TrackerSummary>("/api/tracker/summary"),
-  lines: () => request<Lines>("/api/lines"),
+  lines: (typed: TypedPrice[] = []) =>
+    request<Lines>("/api/lines", { method: "POST", body: JSON.stringify({ typed }) }),
   trackerEvidence: () => request<EvidenceTest[]>("/api/tracker/evidence"),
   backtests: () => request<BacktestListItem[]>("/api/backtests"),
   backtest: (id: number) => request<Backtest>(`/api/backtests/${id}`),

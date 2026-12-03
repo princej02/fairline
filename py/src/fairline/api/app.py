@@ -89,6 +89,13 @@ def line_lab(conn: Conn, config: Cfg):
     return svc.lines_out(lines.build(conn, config, datetime.now(UTC)), config)
 
 
+@app.post("/api/lines", response_model=S.LinesOut)
+def line_lab_typed(body: S.LinesIn, conn: Conn, config: Cfg):
+    """The same, with Bet Builder prices you typed in. Nothing is stored."""
+    typed = [lines.TypedPrice(**t.model_dump()) for t in body.typed]
+    return svc.lines_out(lines.build(conn, config, datetime.now(UTC), typed), config)
+
+
 @app.post("/api/acca", response_model=S.AccaOut)
 def acca(body: S.AccaIn, conn: Conn, config: Cfg):
     try:

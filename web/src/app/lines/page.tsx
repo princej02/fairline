@@ -1,11 +1,11 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { LogBetModal, type LogBetDraft } from "@/components/LogBetModal";
 import { Badge, Card, ErrorBox, Loading } from "@/components/ui";
-import { api, type LineCombo, type LineMatch, type Lines, type LineSuggestion } from "@/lib/api";
+import { api, type LineCombo, type LineMatch, type Lines, type LineSuggestion, type TypedPrice } from "@/lib/api";
 import { book, kickoff, money, odds, pct, selectionLabel, signedPct } from "@/lib/format";
 
 /** Server time, kept moving between refreshes, so badges age while the page is open. */
@@ -33,10 +33,13 @@ function Age({ at, now, lab, updated }: { at: string | null; now: number; lab: L
   );
 }
 
-const comboLabel = (c: LineCombo) =>
+const comboLabel = (c: Pick<LineCombo, "result" | "other">) =>
   `${{ home: "Home", draw: "Draw", away: "Away" }[c.result]} + ${{ over: "Over 2.5", under: "Under 2.5", yes: "both score", no: "not both score" }[c.other]}`;
 
-function ComboRow({ c, old }: { c: LineCombo; old: boolean }) {
+type SetTyped = (t: TypedPrice) => void;
+const typedKey = (t: Omit<TypedPrice, "price">) => `${t.event_id}:${t.family}:${t.result}:${t.other}`;
+
+function ComboRow({ c, old, eventId, onTyped }: { c: LineCombo; old: boolean; eventId: number; onTyped: SetTyped }) {
   const [typed, setTyped] = useState("");
   const price = Number(typed);
   const valid = price > 1;
@@ -50,7 +53,7 @@ function ComboRow({ c, old }: { c: LineCombo; old: boolean }) {
       <td className="num px-2 py-1.5">{odds(c.break_even)}</td>
       <td className="num px-2 py-1.5 font-medium">{odds(c.min_price)}</td>
       <td className="px-2 py-1.5">
-        <input value={typed} onChange={(e) => setTyped(e.target.value)} inputMode="decimal" aria-label={`Bookmaker price for ${comboLabel(c)}`} placeholder="price" className="num w-20 rounded border border-line bg-panel-2 px-2 py-1" />
+        <input value={typed} onChange={(e) => { setTyped(e.target.value); onTyped({ event_id: eventId, family: c.family, result: c.result, other: c.other, price: Number(e.target.value) }); }} inputMode="decimal" aria-label={`Bookmaker price for ${comboLabel(c)}`} placeholder="price" className="num w-20 rounded border border-line bg-panel-2 px-2 py-1" />
       </td>
       <td className="whitespace-nowrap px-2 py-1.5 text-xs">
         {!valid ? null : enough ? <span className={doubts ? "text-warn" : "text-pos"}>above minimum ({signedPct(c.p * price - 1)}){doubts && `, but ${doubts}`}</span> : price >= c.break_even ? <span className="text-warn">above break-even, below minimum</span> : <span className="text-neg">below break-even</span>}
@@ -59,7 +62,7 @@ function ComboRow({ c, old }: { c: LineCombo; old: boolean }) {
   );
 }
 
-function MatchCombos({ m, now, lab }: { m: LineMatch; now: number; lab: Lines }) {
+function MatchCombos({ m, now, lab, onTyped }: { m: LineMatch; now: number; lab: Lines; onTyped: SetTyped }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="border-t border-line py-2">
@@ -69,8 +72,8 @@ function MatchCombos({ m, now, lab }: { m: LineMatch; now: number; lab: Lines })
         <span className="text-xs text-muted">{m.competition} · {kickoff(m.starts_at)}</span>
         <Age at={m.polled_at} now={now} lab={lab} />
       </button>
-      {open && (m.no_combos ? <p className="mt-2 text-sm text-muted">No combo odds: {m.no_combos}.</p> : (
-        <div className="mt-2 overflow-x-auto">
+      {m.no_combos ? open && <p className="mt-2 text-sm text-muted">No combo odds: {m.no_combos}.</p> : (
+        <div hidden={!open} className="mt-2 overflow-x-auto">
           <p className="mb-2 text-xs text-muted">
             From Pinnacle&apos;s match odds and {m.source_line} goals line (largest miss {pct(m.max_gap, 2)}).
             {m.source_line !== 2.5 && " Not tested on this goals line, so all are experimental."}
@@ -79,10 +82,10 @@ function MatchCombos({ m, now, lab }: { m: LineMatch; now: number; lab: Lines })
             <thead className="text-left text-xs text-muted">
               <tr>{["Combo", "Chance", "If unrelated", "Break-even", "Minimum", "Bookmaker price", ""].map((h) => <th key={h} className="px-2 py-1">{h}</th>)}</tr>
             </thead>
-            <tbody>{m.combos.map((c) => <ComboRow key={`${c.family}${c.result}${c.other}`} c={c} old={!m.polled_at || ageMin(m.polled_at, now) >= lab.stale_minutes} />)}</tbody>
+            <tbody>{m.combos.map((c) => <ComboRow key={`${c.family}${c.result}${c.other}`} c={c} eventId={m.event_id} onTyped={onTyped} old={!m.polled_at || ageMin(m.polled_at, now) >= lab.stale_minutes} />)}</tbody>
           </table>
         </div>
-      ))}
+      )}
     </div>
   );
 }
@@ -94,7 +97,14 @@ const draftFor = (s: LineSuggestion): LogBetDraft => ({
 });
 
 export default function LinesPage() {
-  const q = useQuery({ queryKey: ["lines"], queryFn: api.lines, refetchInterval: 60_000 });
+  const [typed, setTyped] = useState<Record<string, TypedPrice>>({});
+  const [sent, setSent] = useState<TypedPrice[]>([]);
+  useEffect(() => {
+    const t = setTimeout(() => setSent(Object.values(typed).filter((x) => x.price > 1 && x.price <= 1000)), 400);
+    return () => clearTimeout(t);
+  }, [typed]);
+  const onTyped: SetTyped = (t) => setTyped((all) => ({ ...all, [typedKey(t)]: t }));
+  const q = useQuery({ queryKey: ["lines", sent], queryFn: () => api.lines(sent), refetchInterval: 60_000, placeholderData: keepPreviousData });
   const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings });
   const [draft, setDraft] = useState<LogBetDraft | null>(null);
   const now = useServerNow(q.data?.now, q.dataUpdatedAt);
@@ -102,6 +112,9 @@ export default function LinesPage() {
   const cur = settings.data?.currency ?? "GBP";
   // a price that turned old or kicked off since the last refresh is dropped at once
   const live = lab?.suggestions.filter((s) => ageMin(s.polled_at, now) < lab.stale_minutes && Date.parse(s.starts_at) > now) ?? [];
+
+  // a combo is dropped at once if its typed price is edited
+  const combos = lab?.combo_picks.filter((c) => ageMin(c.polled_at, now) < lab.stale_minutes && Date.parse(c.starts_at) > now && typed[typedKey(c)]?.price === c.price) ?? [];
 
   return (
     <div className="space-y-5">
@@ -116,11 +129,12 @@ export default function LinesPage() {
         <>
           {q.isError && <ErrorBox error={q.error} />}
           <Card title="Suggested lines">
-            {live.length === 0 ? (
+            {live.length === 0 && combos.length === 0 ? (
+
               <p className="text-sm text-muted">
                 Nothing to suggest. Prices must be under {lab.stale_minutes} minutes old and beat the sharp price by at least {pct(lab.min_ev, 0)}.
               </p>
-            ) : (
+            ) : live.length > 0 && (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="text-left text-xs text-muted">
@@ -135,14 +149,33 @@ export default function LinesPage() {
                         <td className="num px-2 py-2">{odds(s.price)}{s.effective_price !== s.price && <div className="text-xs text-muted">{odds(s.effective_price)} net</div>}</td>
                         <td className="num px-2 py-2 text-ref">{pct(s.p_ref)}<div className="text-xs text-muted">{book(s.ref_book)}</div></td>
                         <td className="num px-2 py-2 text-pos">{signedPct(s.ev)}</td>
-                        <td className="num px-2 py-2">{money(s.stake_amount, cur)}<div className="text-xs text-muted">{pct(s.stake_pct, 2)}</div></td>
+                        <td className="num px-2 py-2">{s.stake_amount > 0 ? <>{money(s.stake_amount, cur)}<div className="text-xs text-muted">{pct(s.stake_pct, 2)}</div></> : <span className="text-xs text-muted">{s.capped_by.length ? "no room left" : `under ${money(lab.stake_round_to, cur)}`}</span>}</td>
                         <td className="px-2 py-2"><Age at={s.polled_at} now={now} lab={lab} updated={s.book_updated_at} /></td>
-                        <td className="px-2 py-2"><button disabled={!settings.data} onClick={() => setDraft(draftFor(s))} className="rounded border border-line px-2 py-1 text-xs hover:bg-panel-2">Log bet</button></td>
+                        <td className="px-2 py-2"><button disabled={!settings.data || s.stake_amount <= 0} onClick={() => setDraft(draftFor(s))} className="disabled:opacity-40 rounded border border-line px-2 py-1 text-xs hover:bg-panel-2">Log bet</button></td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
+            )}
+            {combos.length > 0 && (
+              <ul className="mt-3 space-y-2 text-sm">
+                {combos.map((c) => (
+                  <li key={typedKey(c)} className="rounded border border-line p-3">
+                    <span className="font-medium">{c.label}: {comboLabel(c)}</span> at <span className="num">{odds(c.price)}</span>, stake{" "}
+                    <b className="num">{c.stake_amount > 0 ? money(c.stake_amount, cur) : c.capped_by.length ? "none, no room left" : `none, under ${money(lab.stake_round_to, cur)}`}</b>
+                    {c.instead_of_single && " "}
+                    {c.instead_of_single && <Badge tone="warn">instead of the single</Badge>}
+                    <div className="text-xs text-muted">
+                      Sized on a cautious {pct(c.p_cautious)} chance (our estimate is {pct(c.p)}). From the price you typed. Choosing a combo over a single
+                      could not be tested on past odds, and the tracker cannot log combos yet. Do not take both.
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {(live.length > 0 || combos.length > 0) && (
+              <p className="mt-3 text-xs text-muted">Stakes are rounded down to {money(lab.stake_round_to, cur)} and allow for your open bets, including any on the same match.</p>
             )}
             <div className="mt-4 text-xs text-muted">
               Next planned odds checks:{" "}
@@ -157,7 +190,7 @@ export default function LinesPage() {
               Check the price age: old prices make these chances old too.
             </p>
             <div className="mt-3">
-              {lab.matches.length === 0 ? <p className="text-sm text-muted">No matches coming up.</p> : lab.matches.map((m) => <MatchCombos key={m.event_id} m={m} now={now} lab={lab} />)}
+              {lab.matches.length === 0 ? <p className="text-sm text-muted">No matches coming up.</p> : lab.matches.map((m) => <MatchCombos key={m.event_id} m={m} now={now} lab={lab} onTyped={onTyped} />)}
             </div>
           </Card>
         </>

@@ -187,3 +187,63 @@ def test_combos_use_pinnacles_own_line_and_say_it_is_untested(conn):
 def test_next_poll_is_planned(conn):
     poll(conn, POLL, PIN, PIN_OU)
     assert build(conn, POLL + M).next_polls == [(KO - 20 * M, "ENG1", "close")]
+
+
+def typed(result, other, price, family="result_ou"):
+    return L.TypedPrice(EV, family, result, other, price)
+
+
+def test_stakes_are_rounded_down_to_whole_pounds(conn):
+    poll(conn, POLL, PIN, PIN_OU, soft(2.3))
+    s = build(conn, POLL + M).suggestions[0]
+    assert s.amount == int(s.amount) and 0 < s.amount <= 20
+    assert s.stake.stake == pytest.approx(s.amount / CFG.settings.tracker.bankroll)
+
+
+def test_a_typed_combo_needs_its_minimum_price_tested_status_and_fresh_odds(conn):
+    poll(conn, POLL, PIN, PIN_OU)
+    views = {(v.combo.family, v.combo.result, v.combo.other): v for v in build(conn, POLL + M).matches[0].combos}
+    low = views["result_ou", "home", "over"].min_price
+    draw = views["result_ou", "draw", "under"].min_price
+
+    def picks(t, at=POLL + M):
+        return L.build(conn, CFG, at, [t]).combo_picks
+
+    assert picks(typed("home", "over", low * 0.99)) == []
+    assert picks(typed("draw", "under", draw * 1.2)) == []  # experimental
+    assert picks(typed("home", "over", 25.0)) == []  # above the combined price cap
+    assert picks(typed("home", "over", low * 1.2), POLL + 31 * M) == []  # old odds
+    (p,) = picks(typed("home", "over", low * 1.2))
+    assert 0 < p.amount <= 20 and p.amount == int(p.amount) and not p.instead_of_single
+    assert svc.lines_out(L.build(conn, CFG, POLL + M, [typed("home", "over", low * 1.2)]), CFG).combo_picks
+
+
+def test_a_match_is_the_single_or_the_combo_never_both(conn):
+    poll(conn, POLL, PIN, PIN_OU, soft(2.3))
+    low = next(
+        v for v in build(conn, POLL + M).matches[0].combos if (v.combo.result, v.combo.other) == ("home", "over")
+    )
+    x = L.build(conn, CFG, POLL + M, [typed("home", "over", low.min_price * 1.6)])
+    assert x.suggestions == [] and x.combo_picks[0].instead_of_single
+    x = L.build(conn, CFG, POLL + M, [typed("home", "over", low.min_price * 1.001)])
+    assert len(x.suggestions) == 1 and x.combo_picks == []
+
+
+def test_open_bets_on_the_match_use_up_its_cap(conn):
+    poll(conn, POLL, PIN, PIN_OU, soft(2.3))
+    before = build(conn, POLL + M).suggestions[0].amount
+    bet = conn.execute(
+        "INSERT INTO tracked_bet (placed_at, bookmaker_id, stake, price, status) "
+        "SELECT %s, id, 18, 2.0, 'open' FROM bookmaker WHERE code = 'williamhill' RETURNING id",
+        (POLL,),
+    ).fetchone()[0]
+    conn.execute(
+        "INSERT INTO tracked_bet_leg (bet_id, leg_no, event_id, market_id, selection, price) "
+        "SELECT %s, 1, %s, id, 'home', 2.0 FROM market WHERE code = '1X2'",
+        (bet, EV),
+    )
+    try:
+        s = build(conn, POLL + M).suggestions[0]
+        assert before > 2 and s.amount == 2 and "match" in s.stake.capped_by
+    finally:
+        conn.rollback()

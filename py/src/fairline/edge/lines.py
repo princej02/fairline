@@ -7,7 +7,8 @@ own last-update time, which can be old only because the price has not moved.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -16,9 +17,10 @@ import psycopg
 from fairline.core.config import Config
 from fairline.edge import combos as C
 from fairline.edge.board import Candidate, EventInfo, evaluate, select
-from fairline.edge.data import open_exposure_pct
+from fairline.edge.data import open_by_event, open_exposure_pct
 from fairline.edge.devig import IncompleteMarket, Quote, Snapshot, devig
 from fairline.edge.kelly import Stake, binary_outcome, full_kelly, size
+from fairline.edge.optimize import Bet, choose, round_down
 from fairline.ingest.the_odds_api.derive import config_for, latest_rho
 from fairline.ingest.the_odds_api.planner import Fixture, simulate
 from fairline.ingest.the_odds_api.poll import last_polls, line_key
@@ -58,12 +60,35 @@ class Suggestion:
     polled_at: datetime
     freshness: str
     stake: Stake
+    amount: float  # money, rounded down; 0 when it rounds to nothing
+
+
+@dataclass(frozen=True)
+class TypedPrice:
+    """A Bet Builder price you typed in."""
+
+    event_id: int
+    family: str
+    result: str
+    other: str
+    price: float
+
+
+@dataclass
+class ComboPick:
+    match: MatchView
+    view: ComboView
+    price: float
+    stake: Stake
+    amount: float
+    instead_of_single: bool
 
 
 @dataclass
 class Lines:
     now: datetime
     suggestions: list[Suggestion]
+    combo_picks: list[ComboPick]
     matches: list[MatchView]
     next_polls: list[tuple[datetime, str, str]]  # (time, competition, kind), before any budget skip
 
@@ -191,7 +216,22 @@ def next_polls(conn, config: Config, events: list[tuple], now: datetime) -> list
     return sorted(seen.values())
 
 
-def build(conn: psycopg.Connection, config: Config, now: datetime) -> Lines:
+def _eligible(typed, meta: dict[int, MatchView], config: Config) -> dict[str, tuple[MatchView, ComboView, float]]:
+    """Typed prices that may compete with a single: usable odds, a tested combo, at or above its minimum price."""
+    s = config.settings.edge
+    out = {}
+    for i, t in enumerate(typed):
+        mv = meta.get(t.event_id)
+        if mv is None or mv.freshness not in ("fresh", "ageing"):
+            continue
+        for v in mv.combos:
+            same = (v.combo.family, v.combo.result, v.combo.other) == (t.family, t.result, t.other)
+            if same and not v.experimental and v.min_price <= t.price <= s.acca_max_combined_odds:
+                out[f"c{i}"] = (mv, v, t.price)
+    return out
+
+
+def build(conn: psycopg.Connection, config: Config, now: datetime, typed: Sequence[TypedPrice] = ()) -> Lines:
     st = config.settings
     s = st.edge
     comps = st.odds_api.competitions
@@ -219,18 +259,51 @@ def build(conn: psycopg.Connection, config: Config, now: datetime) -> Lines:
         infos, [], {k: v for k, v in quotes.items() if k[0] in usable}, s, exchanges, require_model=False
     )
     picks = select(cands, s, prob_of=lambda c: c.p_ref, keep=lambda c: c.bookmaker != c.ref_book)
-    stakes = size(
+    singles = {f"s{i}": p for i, p in enumerate(picks)}
+    combos = _eligible(typed, meta, config)
+    opened = open_by_event(conn, st.tracker.bankroll)
+
+    # A match is the single, a combo or nothing. They are compared on cautious chances; with no combo
+    # to compare, the single stands under today's rules.
+    contested = {mv.event_id for mv, _, _ in combos.values()}
+    options = [
+        Bet(k, p.candidate.event_id, p.candidate.p_ref_conservative or p.p, p.candidate.effective_price)
+        for k, p in singles.items()
+        if p.candidate.event_id in contested
+    ] + [Bet(k, mv.event_id, 1 / v.min_price, price) for k, (mv, v, price) in combos.items()]
+    won = {b.event_id: b.key for b in choose(options, s, opened)}
+    with_single = {p.candidate.event_id for p in singles.values()}
+    beaten = {ev for ev, key in won.items() if key in combos}
+    singles = {k: p for k, p in singles.items() if p.candidate.event_id not in beaten}
+    combos = {k: c for k, c in combos.items() if won.get(c[0].event_id) == k}
+
+    def slate(mv: MatchView) -> str:
+        return mv.starts_at.astimezone(LONDON).date().isoformat()
+
+    sized = size(
         [
-            (str(i), p.candidate.event_id, p.candidate.slate, full_kelly(binary_outcome(p.p), p.candidate.effective_price))
-            for i, p in enumerate(picks)
+            (k, p.candidate.event_id, p.candidate.slate, full_kelly(binary_outcome(p.p), p.candidate.effective_price))
+            for k, p in singles.items()
+        ]
+        + [
+            (k, mv.event_id, slate(mv), full_kelly(binary_outcome(1 / v.min_price), price))
+            for k, (mv, v, price) in combos.items()
         ],
         s.kelly_fraction, s.max_stake_pct, s.max_match_exposure_pct, s.max_slate_exposure_pct,
-        open_exposure_pct(conn, st.tracker.bankroll),
+        open_exposure_pct(conn, st.tracker.bankroll), opened,
     )  # fmt: skip
+    stakes: dict[str, tuple[Stake, float]] = {}
+    for k in sized:
+        amount = round_down(k.stake, st.tracker.bankroll, st.tracker.stake_round_to)
+        stakes[k.key] = (replace(k, stake=amount / st.tracker.bankroll), amount)
+
     out = [
         Suggestion(p.candidate, meta[p.candidate.event_id].competition, meta[p.candidate.event_id].polled_at,
-                   meta[p.candidate.event_id].freshness, k)
-        for p, k in zip(picks, stakes, strict=True)
+                   meta[p.candidate.event_id].freshness, *stakes[k])
+        for k, p in singles.items()
     ]  # fmt: skip
+    combo_out = [
+        ComboPick(mv, v, price, *stakes[k], mv.event_id in with_single) for k, (mv, v, price) in combos.items()
+    ]
     out.sort(key=lambda x: (x.candidate.starts_at, -x.candidate.ev_vs_ref))
-    return Lines(now, out, matches, next_polls(conn, config, events, now))
+    return Lines(now, out, combo_out, matches, next_polls(conn, config, events, now))

@@ -531,10 +531,22 @@ def lines_out(x, config: Config) -> S.LinesOut:
                 selection=g.candidate.selection, bookmaker=g.candidate.bookmaker, price=g.candidate.price,
                 effective_price=g.candidate.effective_price, ref_book=g.candidate.ref_book, p_ref=g.candidate.p_ref,
                 ev=g.candidate.ev_vs_ref, stake_pct=g.stake.stake,
-                stake_amount=round(g.stake.stake * st.tracker.bankroll, 2), capped_by=list(g.stake.capped_by),
+                stake_amount=g.amount, capped_by=list(g.stake.capped_by),
                 polled_at=g.polled_at, book_updated_at=g.candidate.odds_ts, freshness=g.freshness,
             )
             for g in x.suggestions
+        ],
+        stake_round_to=st.tracker.stake_round_to,
+        combo_picks=[
+            S.ComboPick(
+                event_id=c.match.event_id, label=c.match.label, competition=c.match.competition,
+                starts_at=c.match.starts_at, polled_at=c.match.polled_at, family=c.view.combo.family,
+                result=c.view.combo.result, other=c.view.combo.other, p=c.view.combo.p,
+                p_cautious=1 / c.view.min_price, min_price=c.view.min_price, price=c.price,
+                stake_pct=c.stake.stake, stake_amount=c.amount, capped_by=list(c.stake.capped_by),
+                instead_of_single=c.instead_of_single,
+            )
+            for c in x.combo_picks
         ],
         matches=[
             S.LineMatch(
