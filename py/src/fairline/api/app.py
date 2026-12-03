@@ -19,6 +19,7 @@ from fairline.api import services as svc
 from fairline.core import db
 from fairline.core.config import Config, get_config
 from fairline.edge import lines
+from fairline.study import helper as study
 from fairline.tracker import evidence as ev
 from fairline.tracker import service as tracker
 
@@ -176,3 +177,16 @@ def backtest(run_id: int, conn: Conn):
     if out is None:
         raise HTTPException(404, "backtest not found")
     return out
+
+
+@app.get("/api/study", response_model=S.StudyStatus)
+def study_status(conn: Conn, config: Cfg):
+    return study.status(conn, config)
+
+
+@app.post("/api/study", response_model=S.StudyAnswer)
+def study_ask(body: S.StudyIn, conn: Conn, config: Cfg):
+    try:
+        return study.ask(conn, config, body.question)
+    except study.Unavailable as e:
+        raise HTTPException(409, str(e)) from e

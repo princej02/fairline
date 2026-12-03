@@ -364,6 +364,21 @@ export interface Backtest {
   };
 }
 
+export interface StudyStatus {
+  available: boolean;
+  reason: string | null;
+  model: string;
+  spent_usd: number;
+  cap_usd: number;
+}
+
+export interface StudyAnswer {
+  answer: string | null;
+  problem: string | null;
+  sources: { ref: string; title: string; data: Record<string, unknown> }[];
+  cost_usd: number;
+}
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -402,6 +417,8 @@ export const api = {
   trackerSummary: () => request<TrackerSummary>("/api/tracker/summary"),
   lines: (typed: TypedPrice[] = []) =>
     request<Lines>("/api/lines", { method: "POST", body: JSON.stringify({ typed }) }),
+  study: () => request<StudyStatus>("/api/study"),
+  askStudy: (question: string) => request<StudyAnswer>("/api/study", { method: "POST", body: JSON.stringify({ question }) }),
   trackerEvidence: () => request<EvidenceTest[]>("/api/tracker/evidence"),
   backtests: () => request<BacktestListItem[]>("/api/backtests"),
   backtest: (id: number) => request<Backtest>(`/api/backtests/${id}`),
