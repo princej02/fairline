@@ -11,26 +11,131 @@ Decisions and constraints to carry into the remaining Phase 1 tasks.
   which we poll for odds anyway. That avoids a paid tier. Resolve team names through
   `participant_alias` as usual.
 
-## P1.1-7 Live odds (The Odds API) - notes for when it is built
+## P1.1-7 Live odds poller (The Odds API) (done)
 
-- Billing: each `/odds` call costs `markets x regions` credits; `/events` and `/sports` are free.
-  Pinnacle is only in the `eu` region, so `uk,eu` x `h2h,totals` = 4 credits per league per poll.
-  Use `bookmakers=` instead (every 10 books bill as one region): 2 credits. Build the list from
-  `Config.provider_books("the_odds_api")`: Pinnacle, Betfair Exchange, Sky Bet, William Hill and
-  Paddy Power. Bet365 is not carried by The Odds API, so it is left out (no wasted slot, no
-  missing-row alarms). It stays historical-only via football-data.co.uk, so live Bet365 prices
-  can't appear on the board; it stays bettable and you can still log Bet365 bets by hand. A paid UK
-  aggregator (Odds-API.io, TheStatsAPI) would carry Bet365 and Pinnacle in one feed if that's ever
-  worth paying for. Re-check the remaining keys against `/sports/{sport}/odds` on the first live run.
-- Budget: 500 credits/month over 8 leagues at 2 credits is ~31 polls per league per month. Poll each
-  league only on matchdays, once ~T-24h and once ~T-3h (the news re-score), plus a closing grab at
-  kickoff; skip leagues with no fixture in the window (from the free `/events` call).
-- Log `x-requests-remaining` and `x-requests-used` from every response into `ingestion_run`, refuse
-  to poll when the projected month-end spend exceeds `monthly_credit_budget`, and alert (Phase 2
-  Telegram) at 80%.
-- Cache every response body on disk before parsing, as the football-data.co.uk source does.
-- Live snapshots carry a real `ts` (the API's `last_update`), so `ts_estimated = false` and the
-  tracker's execution edge stops depending on the kickoff-2h estimate.
+Code: `py/src/fairline/ingest/the_odds_api/`. Key: `THE_ODDS_API_KEY` in `.env`.
+
+```
+fairline odds sync [--force]       # free fixture sync: map names, create events, 0 credits
+fairline odds plan                 # what the next tick would poll and why (free calls only)
+fairline odds budget               # credits this month + 7-day estimate from the free fixture list
+fairline odds poll [--dry-run] [--force ENG1]
+fairline odds aliases              # names waiting for review / auto-matches to eyeball
+fairline odds alias add "Wolverhampton Wanderers" Wolves [--new]
+fairline odds alias ok "Manchester United"
+```
+Dagster: `odds_tick_schedule` every 5 minutes, shipped **stopped**. Turning it on is the
+decision to spend credits.
+
+**First run, in this order:**
+1. Set `THE_ODDS_API_KEY`.
+2. `fairline odds sync`: free. It maps names, creates the upcoming fixtures and fills the review
+   queue.
+3. Map every name in `fairline odds aliases`. A paid poll skips any fixture with an unmapped
+   team.
+4. `fairline odds budget`.
+5. Turn on the schedule.
+
+The tick also re-syncs each league for free whenever its fixture list refreshes (every 6h), so
+newly promoted or renamed teams reach the queue days before their first paid poll.
+
+**Scope: the 4 top divisions only** (ENG1, ESP1, GER1, FRA1), simulated at ~390 credits/month.
+Add the second tiers, or pay for a bigger tier, only after live CLV holds up in the tracker.
+
+- **Cost.** `/odds` costs markets x regions. We send `bookmakers=` (10 books = 1 region) from
+  `Config.provider_books`: Pinnacle, Betfair Exchange, Sky Bet, William Hill and Paddy Power.
+  That is 2 credits a call. Bet365 is not carried, so it is never requested; it stays
+  historical-only via football-data.co.uk. `/events` is free and cached for 6h.
+- **When.** One call returns a whole league, so the planner decides per league. It polls when a
+  fixture enters T-24h, T-3h (the news re-score) or the close window (T-20m). Two rules let one
+  poll serve several jobs:
+  - A window counts as covered by a poll up to a third of its length early.
+  - A window poll waits for a closing poll due within that tolerance.
+
+  Simulated typical weekend, two kickoffs 2.5h apart: 4 polls instead of 6.
+- **Budget, checked before every paid call.**
+  - Every poll, closing ones included, must keep the API's `x-requests-remaining` above
+    `reserve_credits` and our own monthly ledger under the cap.
+  - Window polls (T-24h/T-3h) also face two softer rules:
+    - **Burst-aware pace.** Spend may run up to `burst_days` (7) of allowance ahead of an even
+      monthly line, because fixtures cluster on weekends. A strictly linear line with a 10% slack
+      throttled window polls on Sunday 1 Feb 2026 with only the top 4 leagues; the burst rule
+      does not. Tests cover Saturday 1 Nov 2025 and Sunday 1 Feb 2026.
+    - **Close reserve.** After the poll there must still be room for the month's remaining
+      closing polls, projected from the last 7 days' close spend per day x days left. Late in a
+      busy month, window polls stop first and closing prices keep flowing.
+  - Every paid call is an `ingestion_run` row holding its kind, credits, the remaining balance,
+    the poll time and which books priced which event.
+- **Honest numbers.**
+  - Simulated typical weekends: top 4 divisions ~90 credits (~390/month), all 8 leagues ~168
+    (~730/month).
+  - With all 8 on the free tier, the rules above keep the closes and drop most window polls.
+  - Weeks with midweek rounds cost more than these weekend-only figures. `fairline odds budget`
+    estimates the next 7 days from the real fixture list.
+- **Timestamps.**
+  - A snapshot's `ts` is the market's `last_update`, capped at the poll time, with
+    `ts_estimated = false`.
+  - Anything stamped at or after kickoff is dropped. `commenceTimeFrom=now` keeps in-play events
+    out of the response anyway.
+  - The in-play check runs before the clamp, so a skewed stamp cannot sneak through. A test caught
+    this.
+- **Closing.**
+  - After kickoff, each book's latest price from a poll made within 30 minutes of kickoff is copied
+    as `is_closing`, with `ts` set to that poll time.
+  - Books missing from that poll get no close.
+  - An event with no poll near kickoff gets no close at all: a T-3h price is not a close.
+- **Names and events.**
+  - football-data.co.uk spellings stay canonical.
+  - A provider name auto-matches only on an exact normalised match, or a unique token-subset match
+    against teams from the country's last three seasons. Normalising handles Man/Manchester,
+    Nott'm, St/Saint, accents and FC/AFC.
+  - Two names never share a team.
+  - Everything else goes to `participant_alias_review`, and that fixture is skipped. A wrong match
+    would put prices on the wrong team, which is worse than a missing match.
+  - League fixtures match on (season, home, away). football-data.co.uk's loader now links to an
+    event the poller created instead of duplicating it.
+- **Secrets.** httpx request logging is silenced, since it prints the URL and so the `apiKey`.
+  Errors are rebuilt without the URL, and cache metadata omits the key. Tests check all three.
+- **Derived O/U 2.5 reference.**
+  - *The gap.* On the first live poll, Pinnacle quoted only its main totals line, which was 2.5 for
+    just 11 of 78 matches (otherwise 2.75/3.0/3.25...). William Hill quoted 2.5 everywhere. Sky Bet,
+    Paddy Power and Betfair returned no totals at all.
+  - *Derivation* (`models/football/implied.py`): fit a Dixon-Coles matrix to Pinnacle's devigged
+    1X2 and devigged main line. An outer brentq on total goals matches the Asian-settled effective
+    probability of Over; an inner brentq keeps the home/away split on the 1X2 ratio; rho is the
+    league's latest fit. The round trip from known lambdas is exact.
+  - *Storage.* Results go to the `pinnacle_derived` pseudo-bookmaker (kind `derived`), and
+    `odds_derivation` records the source line, prices, lambdas, rho and the draw-fit error. The
+    board shows "derived from 3.0". A quoted 2.5 in the same poll always wins.
+  - *What rho really does* (measured):
+    - tau only moves mass among 0-0, 1-0, 0-1 and 1-1, all totals <= 2, and preserves it. So for
+      main lines >= 2.75 the derived 2.5 equals a plain-Poisson fit exactly.
+    - It changes the answer only for main lines <= 2.25, by 0.2-0.3pp (0.5-0.8% of the price).
+    - The home/away anchoring matters only through tau, since a sum of independent Poissons depends
+      on the total alone.
+  - *Like-for-like CLV.* A quoted placement reference only compares with a quoted close; a derived
+    one only with a close derived from the same source line. Anything else leaves CLV empty with a
+    `clv_note`, so a 0.5-1% line-translation residual cannot pass for CLV. The backtester never
+    loads derived books; historical Pinnacle O/U is always quoted.
+  - *Closes copy only lines the close poll priced* (fixed after the first live evening, 27 Nov).
+    Pinnacle quotes one totals line per match (451 of 451 cached markets). Forest v Chelsea's main
+    line moved from 2.5 to 2.75 after 17:00. `finalize_closing` used to copy each book's latest
+    row per market, so the 17:00 quoted 2.5 was stamped as a 19:40 close beside the derived one. A
+    test bet then showed CLV against a 2h40m-old price. Each poll now records `quoted`
+    (book|market|line keys, derived included), and only those keys are copied. Older polls rebuild
+    the keys from their cached response. `fairline odds close --redo-since DATE` rebuilds closes
+    and clears tracked CLV, so the next refresh recomputes it.
+  - *Accuracy of derived vs quoted 2.5.* This can't be measured at the same instant. With one
+    Pinnacle line per match, a poll has either a quoted 2.5 or a derived one, never both, and
+    football-data.co.uk history has only the 2.5 line. The check that will work is outcome
+    calibration: log loss of derived vs quoted references on settled matches, once a few hundred
+    have built up.
+- **Not done here.**
+  - Live predictions for upcoming fixtures (the model only scores past matchdays so far), and so a
+    live board.
+  - football-data.org fixtures (P1.1-6).
+  - Telegram budget alerts (Phase 2); today it logs a warning at 80%.
+  - Verifying the bookmaker keys and names against the real API, which needs the key.
 
 ## P1.2 Model (done)
 
