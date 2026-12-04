@@ -162,6 +162,7 @@ class ModelSettings(BaseModel):
 class TrackerSettings(BaseModel):
     bankroll: float = Field(gt=0)
     currency: str
+    stake_round_to: float = Field(1.0, gt=0)  # suggested stakes are rounded down to this
     # A leg is void when its match is cancelled, or not played within this many hours of the kickoff
     # it was placed against (postponed, or rearranged to a later date). Check your books' rules.
     postponed_void_hours: float = Field(48, gt=0)

@@ -80,3 +80,17 @@ def open_exposure_pct(conn: psycopg.Connection, bankroll: float) -> float:
     """Stake already placed and unsettled, as a fraction of bankroll."""
     total = conn.execute("SELECT coalesce(sum(stake), 0) FROM tracked_bet WHERE status = 'open'").fetchone()[0]
     return float(total) / bankroll if bankroll > 0 else 0.0
+
+
+def open_by_event(conn: psycopg.Connection, bankroll: float) -> dict[int, float]:
+    """Open stake touching each match, as a fraction of bankroll. An acca counts in full on every leg."""
+    if bankroll <= 0:
+        return {}
+    rows = conn.execute(
+        """
+        SELECT x.event_id, sum(b.stake) FROM tracked_bet b
+        JOIN (SELECT DISTINCT bet_id, event_id FROM tracked_bet_leg) x ON x.bet_id = b.id
+        WHERE b.status = 'open' GROUP BY x.event_id
+        """
+    ).fetchall()
+    return {r[0]: float(r[1]) / bankroll for r in rows}

@@ -311,13 +311,46 @@ class NextPoll(BaseModel):
     kind: str
 
 
+class TypedPrice(BaseModel):
+    event_id: int
+    family: Literal["result_ou", "result_btts"]
+    result: Literal["home", "draw", "away"]
+    other: Literal["over", "under", "yes", "no"]
+    price: float = Field(gt=1, le=1000)
+
+
+class LinesIn(BaseModel):
+    typed: list[TypedPrice] = Field(default_factory=list, max_length=100)
+
+
+class ComboPick(BaseModel):
+    event_id: int
+    label: str
+    competition: str
+    starts_at: datetime
+    polled_at: datetime
+    family: Literal["result_ou", "result_btts"]
+    result: Literal["home", "draw", "away"]
+    other: Literal["over", "under", "yes", "no"]
+    p: float
+    p_cautious: float
+    min_price: float
+    price: float
+    stake_pct: float
+    stake_amount: float
+    capped_by: list[str]
+    instead_of_single: bool
+
+
 class LinesOut(BaseModel):
     now: datetime
     fresh_minutes: float
     stale_minutes: float
     combo_margin: float
     min_ev: float
+    stake_round_to: float
     suggestions: list[LineSuggestion]
+    combo_picks: list[ComboPick]
     matches: list[LineMatch]
     next_polls: list[NextPoll]
 
