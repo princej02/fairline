@@ -17,6 +17,7 @@ dependencies = [
   "pymc>=5.20",
   "fastapi>=0.115",
   "uvicorn[standard]>=0.32",
+  "anthropic>=1",
 ]
 
 [project.scripts]

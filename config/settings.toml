@@ -138,3 +138,15 @@ bankroll = 1000.0               # used to turn suggested stake fractions into am
 currency = "GBP"
 stake_round_to = 1.0            # suggested stakes are rounded down to a multiple of this
 postponed_void_hours = 48       # void a leg whose match isn't played within this of its original kickoff
+
+[study]                          # Phase 2, P2.3b: read-only study helper. Sends your bets to Anthropic when you ask
+enabled = false                 # also needs ANTHROPIC_API_KEY in .env
+model = "claude-opus-5-5"       # must be listed under [study.prices]
+monthly_cap_usd = 5.0           # calendar month, UTC. A call that could pass it is not made
+max_calls = 6                   # per question
+max_tokens = 6000               # per call, including the model's thinking
+
+[study.prices]                  # dollars per million tokens, checked 2026-12-03. Update if Anthropic's change
+"claude-opus-5-5" = { input = 4.0, output = 20.0 }
+"claude-sonnet-5-5" = { input = 2.0, output = 10.0 }
+"claude-haiku-5-5" = { input = 0.5, output = 2.5 }   # the higher, over-100K price, so the cap stays safe

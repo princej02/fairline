@@ -368,3 +368,28 @@ class BacktestOut(BaseModel):
     started_at: datetime
     config: dict
     metrics: dict
+
+
+class StudyStatus(BaseModel):
+    available: bool
+    reason: str | None
+    model: str
+    spent_usd: float
+    cap_usd: float
+
+
+class StudyIn(BaseModel):
+    question: str = Field(min_length=3, max_length=1000)
+
+
+class StudySource(BaseModel):
+    ref: str
+    title: str
+    data: dict
+
+
+class StudyAnswer(BaseModel):
+    answer: str | None  # None when it failed the checks and is not shown
+    problem: str | None
+    sources: list[StudySource]
+    cost_usd: float
