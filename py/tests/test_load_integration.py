@@ -14,6 +14,7 @@ from fairline.core import db
 from fairline.core.config import get_config
 from fairline.ingest.football_data_co_uk.pipeline import ingest_season
 from fairline.ingest.football_data_co_uk.source import Download
+from tests.dbreset import reset
 
 URL = os.environ.get("FAIRLINE_TEST_DATABASE_URL")
 pytestmark = [
@@ -35,10 +36,7 @@ class FixtureSource:
 @pytest.fixture
 def conn():
     # Reset on its own session: TimescaleDB can't be re-created in a session that already loaded it.
-    with psycopg.connect(URL, autocommit=True) as c:
-        c.execute("DROP SCHEMA public CASCADE")
-        c.execute("DROP EXTENSION IF EXISTS timescaledb CASCADE")
-        c.execute("CREATE SCHEMA public")
+    reset(URL)
     with psycopg.connect(URL) as c:
         db.migrate(c)
         db.sync_reference(c, get_config())

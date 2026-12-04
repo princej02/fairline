@@ -15,6 +15,7 @@ from fairline.ingest.football_data_co_uk.source import Download
 from fairline.ingest.football_data_org.client import FdoClient, FdoError
 from fairline.ingest.football_data_org.parse import parse_matches
 from fairline.ingest.football_data_org.sync import sync_season, sync_window
+from tests.dbreset import reset
 
 TOKEN = "secret-fdo-token"
 CFG = get_config()
@@ -133,10 +134,7 @@ class FakeFdo:
 
 @pytest.fixture(scope="module")
 def env(tmp_path_factory):
-    with psycopg.connect(URL, autocommit=True) as c:
-        c.execute("DROP SCHEMA public CASCADE")
-        c.execute("DROP EXTENSION IF EXISTS timescaledb CASCADE")
-        c.execute("CREATE SCHEMA public")
+    reset(URL)
     conn = psycopg.connect(URL)
     db.migrate(conn)
     db.sync_reference(conn, CFG)
