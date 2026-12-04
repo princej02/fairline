@@ -227,6 +227,65 @@ export interface EvidenceTest {
   left_out: Record<string, number>;
 }
 
+export type Freshness = "fresh" | "ageing" | "stale" | "none";
+
+export interface LineSuggestion {
+  event_id: number;
+  label: string;
+  competition: string;
+  starts_at: string;
+  market: "1X2" | "OU";
+  line: number | null;
+  selection: string;
+  bookmaker: string;
+  price: number;
+  effective_price: number;
+  ref_book: string;
+  p_ref: number;
+  ev: number;
+  stake_pct: number;
+  stake_amount: number;
+  capped_by: string[];
+  polled_at: string;
+  book_updated_at: string;
+  freshness: Freshness;
+}
+
+export interface LineCombo {
+  family: "result_ou" | "result_btts";
+  result: "home" | "draw" | "away";
+  other: "over" | "under" | "yes" | "no";
+  p: number;
+  p_independent: number;
+  break_even: number;
+  min_price: number;
+  experimental: boolean;
+}
+
+export interface LineMatch {
+  event_id: number;
+  label: string;
+  competition: string;
+  starts_at: string;
+  polled_at: string | null;
+  freshness: Freshness;
+  source_line: number | null;
+  max_gap: number | null;
+  combos: LineCombo[];
+  no_combos: string | null;
+}
+
+export interface Lines {
+  now: string;
+  fresh_minutes: number;
+  stale_minutes: number;
+  combo_margin: number;
+  min_ev: number;
+  suggestions: LineSuggestion[];
+  matches: LineMatch[];
+  next_polls: { at: string; competition: string; kind: string }[];
+}
+
 export interface BacktestListItem {
   id: number;
   started_at: string;
@@ -323,6 +382,7 @@ export const api = {
   refreshBets: () => request<{ clv_filled: number; settled: number }>("/api/bets/refresh", { method: "POST" }),
   voidBet: (id: number) => request<Bet>(`/api/bets/${id}/void`, { method: "POST" }),
   trackerSummary: () => request<TrackerSummary>("/api/tracker/summary"),
+  lines: () => request<Lines>("/api/lines"),
   trackerEvidence: () => request<EvidenceTest[]>("/api/tracker/evidence"),
   backtests: () => request<BacktestListItem[]>("/api/backtests"),
   backtest: (id: number) => request<Backtest>(`/api/backtests/${id}`),

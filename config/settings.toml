@@ -33,6 +33,13 @@ conservative_quantile = 0.25   # "conservative EV" uses this posterior quantile 
 acca_max_legs = 4
 acca_max_combined_odds = 20.0
 
+[line_lab]                       # Phase 2, P2.1: suggestions from sharp prices, and combo break-even odds
+fresh_minutes = 5               # price age: green below this
+stale_minutes = 30              # red at or above this, and never suggested
+horizon_hours = 72
+combo_margin = 0.10             # minimum combo price = break-even x (1 + this)
+combo_max_gap = 0.02            # no combo odds when the score grid misses Pinnacle by more
+
 [markets]
 enabled = ["1X2", "OU_2.5"]    # Phase 1. Next: AH, then BTTS.
 

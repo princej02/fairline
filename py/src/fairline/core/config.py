@@ -167,6 +167,14 @@ class TrackerSettings(BaseModel):
     postponed_void_hours: float = Field(48, gt=0)
 
 
+class LineLabSettings(BaseModel):
+    fresh_minutes: float = Field(5, gt=0)  # green below this
+    stale_minutes: float = Field(30, gt=0)  # red at or above this: never suggested
+    horizon_hours: float = Field(72, gt=0)
+    combo_margin: float = Field(0.10, ge=0)
+    combo_max_gap: float = Field(0.02, gt=0)  # refuse a grid that misses Pinnacle by more
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -175,6 +183,7 @@ class Settings(BaseModel):
     ingest: dict[str, Any]
     models: ModelSettings
     tracker: TrackerSettings
+    line_lab: LineLabSettings = LineLabSettings()
 
     @property
     def fdcuk(self) -> FootballDataCoUkSettings:

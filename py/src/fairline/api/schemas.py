@@ -256,6 +256,72 @@ class EvidenceTest(BaseModel):
     left_out: dict[str, int]
 
 
+Freshness = Literal["fresh", "ageing", "stale", "none"]
+
+
+class LineSuggestion(BaseModel):
+    event_id: int
+    label: str
+    competition: str
+    starts_at: datetime
+    market: Literal["1X2", "OU"]
+    line: float | None
+    selection: str
+    bookmaker: str
+    price: float
+    effective_price: float
+    ref_book: str
+    p_ref: float
+    ev: float
+    stake_pct: float
+    stake_amount: float
+    capped_by: list[str]
+    polled_at: datetime
+    book_updated_at: datetime
+    freshness: Freshness
+
+
+class LineCombo(BaseModel):
+    family: Literal["result_ou", "result_btts"]
+    result: Literal["home", "draw", "away"]
+    other: Literal["over", "under", "yes", "no"]
+    p: float
+    p_independent: float
+    break_even: float
+    min_price: float
+    experimental: bool
+
+
+class LineMatch(BaseModel):
+    event_id: int
+    label: str
+    competition: str
+    starts_at: datetime
+    polled_at: datetime | None
+    freshness: Freshness
+    source_line: float | None
+    max_gap: float | None
+    combos: list[LineCombo]
+    no_combos: str | None
+
+
+class NextPoll(BaseModel):
+    at: datetime
+    competition: str
+    kind: str
+
+
+class LinesOut(BaseModel):
+    now: datetime
+    fresh_minutes: float
+    stale_minutes: float
+    combo_margin: float
+    min_ev: float
+    suggestions: list[LineSuggestion]
+    matches: list[LineMatch]
+    next_polls: list[NextPoll]
+
+
 class BacktestListItem(BaseModel):
     id: int
     started_at: datetime
