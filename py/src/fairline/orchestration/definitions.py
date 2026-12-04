@@ -231,9 +231,55 @@ def tracker_after_fdcuk(context: RunStatusSensorContext):
     return RunRequest(run_key=f"tracker:{context.dagster_run.run_id}")
 
 
+# ---------------------------------------------------------------- AI accas (P3.A)
+from fairline.assistant import run as _assistant  # noqa: E402
+
+
+@op
+def assistant_tick(context: OpExecutionContext) -> dict:
+    """Run the AI for each gameweek due (2 hours before its first kickoff), and score finished accas.
+    Does nothing while [assistant] is switched off or there is no API key."""
+    from datetime import UTC, datetime
+
+    cfg = get_config()
+    with db.connect() as conn:
+        now = datetime.now(UTC)
+        ran = _assistant.due(conn, cfg, now)
+        settled = _assistant.settle(conn, now, cfg.settings.tracker.postponed_void_hours)
+    if ran:
+        context.log.info(f"AI acca runs: {ran}")
+    return {"runs": ran, "settled": settled}
+
+
+@job
+def assistant_job():
+    assistant_tick()
+
+
+@schedule(job=assistant_job, cron_schedule="*/5 * * * *", execution_timezone="UTC",
+          default_status=DefaultScheduleStatus.RUNNING)  # fmt: skip
+def assistant_5m(context: ScheduleEvaluationContext):
+    return RunRequest(run_key=f"assistant:{context.scheduled_execution_time:%Y%m%d%H%M}")
+
+
 defs = Definitions(
     assets=[fdcuk_season, dixon_coles_walkforward],
-    jobs=[fdcuk_job, odds_tick_job, walkforward_job, fdo_season_job, fdo_window_job, tracker_refresh_job],
-    schedules=[fdcuk_current_season_daily, odds_tick_schedule, walkforward_daily, fdo_season_daily, fdo_window_15m],
+    jobs=[
+        fdcuk_job,
+        odds_tick_job,
+        walkforward_job,
+        fdo_season_job,
+        fdo_window_job,
+        tracker_refresh_job,
+        assistant_job,
+    ],
+    schedules=[
+        fdcuk_current_season_daily,
+        odds_tick_schedule,
+        walkforward_daily,
+        fdo_season_daily,
+        fdo_window_15m,
+        assistant_5m,
+    ],
     sensors=[tracker_after_fdcuk],
 )

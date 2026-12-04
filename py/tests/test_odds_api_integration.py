@@ -142,8 +142,8 @@ def test_full_cycle(env):
     ).fetchone()  # fmt: skip
     assert season == "2024-25" and ts_est is False
 
-    # T-3h and the close window for A
-    _at(api, conn, client, KO_A - timedelta(hours=3))
+    # T-2h15m and the close window for A
+    _at(api, conn, client, KO_A - timedelta(hours=2, minutes=15))
     rep = _at(api, conn, client, KO_A - timedelta(minutes=18))
     assert [(p.kind, p.status) for p in rep.polls] == [("close", "ok")]
     assert api.odds_calls == 3

@@ -370,7 +370,7 @@ class BacktestOut(BaseModel):
     metrics: dict
 
 
-class StudyStatus(BaseModel):
+class AssistantStatus(BaseModel):
     available: bool
     reason: str | None
     model: str
@@ -378,18 +378,97 @@ class StudyStatus(BaseModel):
     cap_usd: float
 
 
-class StudyIn(BaseModel):
-    question: str = Field(min_length=3, max_length=1000)
+class AssistantLeg(BaseModel):
+    event_id: int
+    match: str
+    kickoff: datetime
+    market: Literal["1X2", "OU"]
+    line: float | None
+    selection: str
+    ai_chance: float
+    sharp_chance: float
+    reason: str
+    best_price: float
+    best_book: str
+    prices: dict[str, float]
+    odds_checked: datetime
+    flagged: bool
 
 
-class StudySource(BaseModel):
-    ref: str
-    title: str
-    data: dict
+class AssistantPick(BaseModel):
+    kind: Literal["big", "short"]
+    summary: str
+    bookmaker: str | None
+    price: float | None
+    ai_chance: float
+    sharp_chance: float
+    legs: list[AssistantLeg]
+    result: Literal["won", "lost", "void"] | None
+    settled_price: float | None
 
 
-class StudyAnswer(BaseModel):
-    answer: str | None  # None when it failed the checks and is not shown
+class AssistantRun(BaseModel):
+    id: int
+    ran_at: datetime
+    trigger: Literal["schedule", "manual"]
+    status: Literal["running", "ok", "failed"]
     problem: str | None
-    sources: list[StudySource]
     cost_usd: float
+    picks: list[AssistantPick]
+
+
+class AssistantSingle(BaseModel):
+    event_id: int
+    match: str
+    kickoff: datetime
+    market: Literal["1X2", "OU"]
+    line: float | None
+    selection: str
+    bookmaker: str
+    price: float
+    sharp_chance: float
+    value: float
+    stake_amount: float
+    stake_pct: float
+    polled_at: datetime
+
+
+class AssistantGameweek(BaseModel):
+    competition: str
+    gameweek: str
+    round: str | None
+    first_kickoff: datetime
+    run_at: datetime
+    matches: int
+    notes: str
+    notes_updated_at: datetime | None
+    runs: list[AssistantRun]
+    singles: list[AssistantSingle]
+
+
+class AssistantRecord(BaseModel):
+    kind: Literal["big", "short"]
+    settled: int
+    won: int
+    ai_expected: float
+    sharp_expected: float
+    profit: float
+
+
+class AssistantPage(BaseModel):
+    status: AssistantStatus
+    gameweeks: list[AssistantGameweek]
+    record: list[AssistantRecord]
+    big_min_legs: int
+    notes_max_chars: int
+
+
+class AssistantNotesIn(BaseModel):
+    competition: str
+    gameweek: str
+    body: str = Field(max_length=200000)
+
+
+class AssistantRunIn(BaseModel):
+    competition: str
+    gameweek: str

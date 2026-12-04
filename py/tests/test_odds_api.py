@@ -151,12 +151,12 @@ class TestPlanner:
         assert plan({"x": [Fixture("z" * 8, T0)]}, {}, T0 + timedelta(minutes=1), S) == []
 
     def test_simulation_merges_overlapping_windows(self):
-        # kickoffs 15:00 and 17:30: one T-24h poll covers both (tolerance), 15:00's T-3h at 12:00,
-        # 17:30's T-3h (14:30) waits for 15:00's close poll at 14:40, then 17:30's close.
+        # kickoffs 15:00 and 17:30: one T-24h poll covers both (tolerance), 15:00's T-2h15m at 12:45,
+        # 17:30's T-2h15m (15:15) is covered by 15:00's close poll at 14:40 (tolerance), then 17:30's close.
         polls = simulate(self.fx, T0 - timedelta(days=2), T0 + timedelta(hours=4), S)
         assert [(t.strftime("%d %H:%M"), k) for t, _, k in polls] == [
             ("17 15:00", "window"),
-            ("18 12:00", "window"),
+            ("18 12:45", "window"),
             ("18 14:40", "close"),
             ("18 17:10", "close"),
         ]
@@ -170,8 +170,10 @@ class TestPlanner:
         assert need.kind == "window"
 
     def test_window_poll_deferred_into_imminent_close(self):
+        s3 = S.model_copy(update={"poll_windows_hours": [24, 3]})  # a 3h window opens before a's close
         now = T0 + timedelta(hours=2, minutes=30) - timedelta(hours=3)  # b's T-3h opens at 14:30
-        assert plan(self.fx, {"soccer_epl": T0 - timedelta(hours=3)}, now, S) == []  # a closes at 14:40
+        assert plan(self.fx, {"soccer_epl": T0 - timedelta(hours=3)}, now, s3) == []  # a closes at 14:40
+        assert plan(self.fx, {"soccer_epl": T0 - timedelta(hours=3)}, now + timedelta(minutes=10), s3)  # it does
 
 
 def _event(eid, home, away, commence, books):

@@ -364,19 +364,84 @@ export interface Backtest {
   };
 }
 
-export interface StudyStatus {
-  available: boolean;
-  reason: string | null;
-  model: string;
-  spent_usd: number;
-  cap_usd: number;
+export interface AssistantStatus { available: boolean; reason: string | null; model: string; spent_usd: number; cap_usd: number }
+
+export interface AssistantLeg {
+  event_id: number;
+  match: string;
+  kickoff: string;
+  market: "1X2" | "OU";
+  line: number | null;
+  selection: string;
+  ai_chance: number;
+  sharp_chance: number;
+  reason: string;
+  best_price: number;
+  best_book: string;
+  prices: Record<string, number>;
+  odds_checked: string;
+  flagged: boolean;
 }
 
-export interface StudyAnswer {
-  answer: string | null;
+export interface AssistantPick {
+  kind: "big" | "short";
+  summary: string;
+  bookmaker: string | null;
+  price: number | null;
+  ai_chance: number;
+  sharp_chance: number;
+  legs: AssistantLeg[];
+  result: "won" | "lost" | "void" | null;
+  settled_price: number | null;
+}
+
+export interface AssistantRun {
+  id: number;
+  ran_at: string;
+  trigger: "schedule" | "manual";
+  status: "running" | "ok" | "failed";
   problem: string | null;
-  sources: { ref: string; title: string; data: Record<string, unknown> }[];
   cost_usd: number;
+  picks: AssistantPick[];
+}
+
+export interface AssistantSingle {
+  event_id: number;
+  match: string;
+  kickoff: string;
+  market: "1X2" | "OU";
+  line: number | null;
+  selection: string;
+  bookmaker: string;
+  price: number;
+  sharp_chance: number;
+  value: number;
+  stake_amount: number;
+  stake_pct: number;
+  polled_at: string;
+}
+
+export interface AssistantGameweek {
+  competition: string;
+  gameweek: string;
+  round: string | null;
+  first_kickoff: string;
+  run_at: string;
+  matches: number;
+  notes: string;
+  notes_updated_at: string | null;
+  runs: AssistantRun[];
+  singles: AssistantSingle[];
+}
+
+export interface AssistantRecord { kind: "big" | "short"; settled: number; won: number; ai_expected: number; sharp_expected: number; profit: number }
+
+export interface AssistantPage {
+  status: AssistantStatus;
+  gameweeks: AssistantGameweek[];
+  record: AssistantRecord[];
+  big_min_legs: number;
+  notes_max_chars: number;
 }
 
 export class ApiError extends Error {
@@ -417,8 +482,13 @@ export const api = {
   trackerSummary: () => request<TrackerSummary>("/api/tracker/summary"),
   lines: (typed: TypedPrice[] = []) =>
     request<Lines>("/api/lines", { method: "POST", body: JSON.stringify({ typed }) }),
-  study: () => request<StudyStatus>("/api/study"),
-  askStudy: (question: string) => request<StudyAnswer>("/api/study", { method: "POST", body: JSON.stringify({ question }) }),
+  assistant: () => request<AssistantPage>("/api/assistant"),
+  saveNotes: (competition: string, gameweek: string, body: string) =>
+    fetch("/api/assistant/notes", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ competition, gameweek, body }) }).then(async (r) => {
+      if (!r.ok) throw new ApiError(r.status, (await r.json().catch(() => ({}))).detail ?? r.statusText);
+    }),
+  runAssistant: (competition: string, gameweek: string) =>
+    request<AssistantPage>("/api/assistant/run", { method: "POST", body: JSON.stringify({ competition, gameweek }) }),
   trackerEvidence: () => request<EvidenceTest[]>("/api/tracker/evidence"),
   backtests: () => request<BacktestListItem[]>("/api/backtests"),
   backtest: (id: number) => request<Backtest>(`/api/backtests/${id}`),

@@ -211,7 +211,7 @@ def test_a_typed_combo_needs_its_minimum_price_tested_status_and_fresh_odds(conn
 
     assert picks(typed("home", "over", low * 0.99)) == []
     assert picks(typed("draw", "under", draw * 1.2)) == []  # experimental
-    assert picks(typed("home", "over", 25.0)) == []  # above the combined price cap
+    assert picks(typed("home", "over", CFG.settings.edge.acca_max_combined_odds + 1)) == []  # above the cap
     assert picks(typed("home", "over", low * 1.2), POLL + 31 * M) == []  # old odds
     (p,) = picks(typed("home", "over", low * 1.2))
     assert 0 < p.amount <= 20 and p.amount == int(p.amount) and not p.instead_of_single

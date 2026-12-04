@@ -176,18 +176,21 @@ class LineLabSettings(BaseModel):
     combo_max_gap: float = Field(0.02, gt=0)  # refuse a grid that misses Pinnacle by more
 
 
-class StudyPrice(BaseModel):
+class AssistantPrice(BaseModel):
     input: float = Field(gt=0)  # dollars per million tokens
     output: float = Field(gt=0)
 
 
-class StudySettings(BaseModel):
+class AssistantSettings(BaseModel):
     enabled: bool = False
     model: str = "claude-opus-5-5"
     monthly_cap_usd: float = Field(5.0, ge=0)
-    max_calls: int = Field(6, ge=1, le=20)  # per question
-    max_tokens: int = Field(6000, ge=500)  # per call, thinking included
-    prices: dict[str, StudyPrice] = Field(default_factory=dict)
+    max_tokens: int = Field(16000, ge=1000)  # per call, thinking included
+    hours_before: float = Field(2.0, gt=0, le=24)
+    big_min_legs: int = Field(6, ge=2)
+    short_max_legs: int = Field(4, ge=2)
+    notes_max_chars: int = Field(20000, ge=100, le=200000)
+    prices: dict[str, AssistantPrice] = Field(default_factory=dict)
 
 
 class Settings(BaseModel):
@@ -199,7 +202,7 @@ class Settings(BaseModel):
     models: ModelSettings
     tracker: TrackerSettings
     line_lab: LineLabSettings = LineLabSettings()
-    study: StudySettings = StudySettings()
+    assistant: AssistantSettings = AssistantSettings()
 
     @property
     def fdcuk(self) -> FootballDataCoUkSettings:

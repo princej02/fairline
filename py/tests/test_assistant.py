@@ -1,0 +1,378 @@
+"""AI accas: gameweeks, legs, the AI run with its checks and cap, automatic runs and scoring.
+Nothing here calls a paid service: a fake client stands in for Anthropic."""
+
+import json
+import os
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+import anthropic
+import httpx2
+import psycopg
+import pytest
+
+from fairline.assistant import data as D
+from fairline.assistant import run as R
+from fairline.assistant import spend as M
+from fairline.assistant import view as V
+from fairline.core import db
+from fairline.core.config import get_config
+from fairline.ingest.football_data_co_uk.pipeline import ingest_season
+from fairline.ingest.football_data_co_uk.source import Download
+from fairline.ingest.the_odds_api.poll import quoted_keys
+
+URL = os.environ.get("FAIRLINE_TEST_DATABASE_URL")
+pytestmark = [pytest.mark.integration, pytest.mark.skipif(not URL, reason="FAIRLINE_TEST_DATABASE_URL not set")]
+FIX = Path(__file__).parent / "fixtures"
+KO = datetime(2026, 12, 12, 15, 0, tzinfo=UTC)
+POLL = KO - timedelta(hours=2, minutes=15)
+RUN = KO - timedelta(hours=2)
+M1 = timedelta(minutes=1)
+N = 7  # matches in the test gameweek
+
+
+class Csv:
+    def fetch(self, division, season, force=False):
+        return Download((FIX / "E0_2425_sample.csv").read_bytes(), True, False, "fixture", None)
+
+
+def cfg(**kw):
+    c = get_config()
+    a = c.settings.assistant.model_copy(update={"enabled": True} | kw)
+    settings = c.settings.model_copy(update={"assistant": a})
+    return NS(**{k: getattr(c, k) for k in ("competitions", "bookmakers", "root")}, settings=settings, competition=c.competition)  # fmt: skip
+
+
+@pytest.fixture(scope="module")
+def conn():
+    with psycopg.connect(URL, autocommit=True) as c:
+        c.execute("DROP SCHEMA public CASCADE")
+        c.execute("DROP EXTENSION IF EXISTS timescaledb CASCADE")
+        c.execute("CREATE SCHEMA public")
+    c = psycopg.connect(URL)
+    db.migrate(c)
+    db.sync_reference(c, get_config())
+    c.commit()
+    ingest_season(c, "ENG1", "2024-25", source=Csv())
+    season = c.execute("SELECT season_id FROM event LIMIT 1").fetchone()[0]
+    teams = [
+        c.execute(
+            "INSERT INTO participant (sport_id, kind, name) SELECT id, 'team', %s FROM sport WHERE code = 'football' "
+            "RETURNING id",
+            (f"Test Team {i}",),
+        ).fetchone()[0]
+        for i in range(2 * N + 2)
+    ]
+    for i in range(N):  # one round, Saturday and Sunday
+        c.execute(
+            "INSERT INTO event (id, season_id, starts_at, kickoff_time_known, home_id, away_id, status, round) "
+            "OVERRIDING SYSTEM VALUE VALUES (%s, %s, %s, true, %s, %s, 'scheduled', '20')",
+            (900100 + i, season, KO + timedelta(hours=24 * (i // 4)), teams[2 * i], teams[2 * i + 1]),
+        )
+    c.execute(  # no round: grouped by date
+        "INSERT INTO event (id, season_id, starts_at, kickoff_time_known, home_id, away_id, status) "
+        "OVERRIDING SYSTEM VALUE VALUES (900200, %s, %s, true, %s, %s, 'scheduled')",
+        (season, KO + timedelta(days=5), teams[-2], teams[-1]),
+    )
+    c.commit()
+    yield c
+    c.close()
+
+
+@pytest.fixture(autouse=True)
+def clean(conn, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-not-a-key")
+    conn.rollback()
+    for t in ("assistant_pick", "assistant_run", "assistant_note", "study_call", "odds_snapshot", "football_result"):
+        conn.execute(f"DELETE FROM {t}" + (" WHERE event_id >= 900000" if t == "football_result" else ""))
+    conn.execute("DELETE FROM ingestion_run WHERE source = 'the_odds_api'")
+    conn.execute("UPDATE event SET status = 'scheduled' WHERE id >= 900000")
+    conn.commit()
+
+
+EVENTS = [900100 + i for i in range(N)]
+
+
+def poll(conn, at, events=EVENTS):
+    rows = []
+    for ev in events:
+        for book, market, line, prices in (
+            ("pinnacle", "1X2", None, {"home": 2.0, "draw": 3.6, "away": 4.0}),
+            ("pinnacle", "OU", 2.5, {"over": 1.95, "under": 1.95}),
+            ("williamhill", "1X2", None, {"home": 1.95, "draw": 3.4, "away": 3.8}),
+            ("williamhill", "OU", 2.5, {"over": 1.9, "under": 1.9}),
+            ("skybet", "1X2", None, {"home": 1.9, "draw": 3.5, "away": 3.9}),
+            ("betfair_ex_uk", "1X2", None, {"home": 2.1, "draw": 3.7, "away": 4.2}),
+        ):
+            for sel, price in prices.items():
+                rows.append({"event_id": ev, "bookmaker": book, "market": market, "line": line})
+                conn.execute(
+                    "INSERT INTO odds_snapshot (ts, ts_estimated, event_id, market_id, bookmaker_id, selection, price, "
+                    "is_closing, source) SELECT %s, false, %s, m.id, b.id, %s, %s, false, 'the_odds_api' "
+                    "FROM market m, bookmaker b WHERE m.code = %s AND m.line IS NOT DISTINCT FROM %s AND b.code = %s "
+                    "ON CONFLICT DO NOTHING",
+                    (at - M1, ev, sel, price, market, line, book),
+                )
+    conn.execute(
+        "INSERT INTO ingestion_run (source, scope, started_at, status, stats) VALUES "
+        "('the_odds_api', 'odds:soccer_epl', %s, 'ok', %s)",
+        (at, json.dumps({"polled_at": at.isoformat(), "quoted": quoted_keys(rows)})),
+    )
+    conn.commit()
+
+
+def gameweek(conn, now=RUN):
+    return next(g for g in D.gameweeks(conn, get_config(), now) if g.round == "20")
+
+
+def leg(ev, market="1X2", sel="home", chance=0.55):
+    return {
+        "event_id": ev,
+        "market": market,
+        "selection": sel,
+        "chance": chance,
+        "reason": "Notes say both strikers are fit.",
+    }
+
+
+def answer(big=6, short=3, big_acca=None, short_acca=None):
+    return {
+        "big": big_acca or {"summary": "Six favourites.", "legs": [leg(e, chance=0.62) for e in EVENTS[:big]]},
+        "short": short_acca
+        or {"summary": "Three short ones.", "legs": [leg(e, "OU", "under", 0.5) for e in EVENTS[:short]]},
+    }
+
+
+def reply(obj, stop="end_turn", tin=4000, out=900):
+    text = obj if isinstance(obj, str) else json.dumps(obj)
+    u = NS(input_tokens=tin, output_tokens=out, cache_creation_input_tokens=0, cache_read_input_tokens=0)
+    return NS(content=[NS(type="thinking", thinking=""), NS(type="text", text=text)], stop_reason=stop, usage=u)
+
+
+class Fake:
+    def __init__(self, *replies):
+        self.replies, self.requests = list(replies), []
+        self.messages = self
+
+    def create(self, **req):
+        self.requests.append(req)
+        r = self.replies.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+
+def run(conn, client, config=None, now=RUN, trigger="manual"):
+    return R.run(conn, config or cfg(), gameweek(conn, now), now, trigger, client)
+
+
+def picks(conn, run_id):
+    return {
+        k: dict(zip(("bookmaker", "price", "ai_chance", "sharp_chance", "legs"), rest, strict=True))
+        for k, *rest in conn.execute(
+            "SELECT kind, bookmaker, price, ai_chance, sharp_chance, legs FROM assistant_pick WHERE run_id = %s",
+            (run_id,),
+        )
+    }
+
+
+# ---------------------------------------------------------------- gameweeks and legs
+
+
+def test_gameweeks_follow_the_round_and_fall_back_to_dates(conn):
+    gws = D.gameweeks(conn, get_config(), RUN)
+    gw = next(g for g in gws if g.round == "20")
+    assert gw.key.endswith(":20") and len(gw.matches) == N and gw.first_kickoff == KO
+    assert gw.run_at(get_config()) == RUN
+    dated = next(g for g in gws if g.round is None)
+    assert dated.key.endswith((KO + timedelta(days=5)).date().isoformat())
+
+
+def test_legs_have_sharp_chances_and_no_exchange_prices(conn):
+    poll(conn, POLL)
+    legs = D.legs(conn, get_config(), gameweek(conn), RUN)
+    home = next(lg for lg in legs if lg.key == (EVENTS[0], "1X2", "home"))
+    assert home.prices == {"williamhill": 1.95, "skybet": 1.9}
+    assert home.sharp_chance == pytest.approx(0.49, abs=0.02) and home.age == "ageing"  # checked 15 minutes ago
+    assert {lg.market for lg in legs} == {"1X2", "OU"} and all(lg.line in (None, 2.5) for lg in legs)
+    over = next(lg for lg in legs if lg.key == (EVENTS[0], "OU", "over"))
+    assert D.best_book([home, over]) == ("williamhill", pytest.approx(1.95 * 1.9))  # skybet has no O/U
+
+
+def test_started_matches_are_not_offered(conn):
+    poll(conn, POLL)
+    legs = D.legs(conn, get_config(), gameweek(conn), KO + M1)
+    assert {lg.event_id for lg in legs} == set(EVENTS[4:])
+
+
+# ---------------------------------------------------------------- the run
+
+
+def test_a_good_answer_is_stored_with_prices_and_chances_from_code(conn):
+    poll(conn, POLL)
+    R.save_note(conn, cfg(), "ENG1", gameweek(conn).key, "Salah out. Watkins fit.", RUN)
+    f = Fake(reply(answer()))
+    rid = run(conn, f)
+    p = picks(conn, rid)
+    assert p["big"]["bookmaker"] == "williamhill" and p["big"]["price"] == pytest.approx(1.95**6)
+    assert p["big"]["ai_chance"] == pytest.approx(0.62**6)
+    assert p["big"]["sharp_chance"] == pytest.approx(p["big"]["legs"][0]["sharp_chance"] ** 6)
+    assert p["big"]["legs"][0]["flagged"] is True  # 0.62 against about 0.49
+    assert p["short"]["price"] == pytest.approx(1.9**3) and p["short"]["legs"][0]["flagged"] is False
+    sent = f.requests[0]
+    assert "Salah out" in sent["messages"][0]["content"] and "betfair" not in sent["messages"][0]["content"]
+    assert sent["output_config"]["format"]["type"] == "json_schema"
+    assert "tool_choice" not in sent and "temperature" not in sent
+    st = conn.execute("SELECT status, notes_used, cost_usd FROM assistant_run WHERE id = %s", (rid,)).fetchone()
+    assert st[0] == "ok" and st[1] == "Salah out. Watkins fit." and float(st[2]) == pytest.approx(M.spent(conn, RUN))
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        answer(big=5),  # too few legs
+        answer(short=5),
+        answer(big_acca={"summary": "x", "legs": [leg(EVENTS[0])] * 6}),  # one match twice
+        answer(short_acca={"summary": "x", "legs": [leg(1, chance=0.5), leg(EVENTS[1])]}),  # not offered
+        answer(short_acca={"summary": "x", "legs": [leg(EVENTS[0], chance=1.0), leg(EVENTS[1])]}),
+        "not json",
+    ],
+)
+def test_a_broken_answer_gets_one_retry(conn, bad):
+    poll(conn, POLL)
+    f = Fake(reply(bad), reply(answer()))
+    rid = run(conn, f)
+    assert set(picks(conn, rid)) == {"big", "short"} and "Automatic check" in f.requests[1]["messages"][-1]["content"]
+    f = Fake(reply(bad), reply(bad))
+    rid = run(conn, f)
+    assert picks(conn, rid) == {}
+    assert "twice" in conn.execute("SELECT problem FROM assistant_run WHERE id = %s", (rid,)).fetchone()[0]
+
+
+def test_too_few_priced_matches_fails_without_calling(conn):
+    poll(conn, POLL, EVENTS[:3])
+    f = Fake()
+    rid = run(conn, f)
+    assert (
+        f.requests == []
+        and "fewer than" in conn.execute("SELECT problem FROM assistant_run WHERE id = %s", (rid,)).fetchone()[0]
+    )
+
+
+def test_off_no_key_or_no_price_stores_nothing(conn, monkeypatch):
+    poll(conn, POLL)
+    for config in (cfg(enabled=False), cfg(model="unknown")):
+        with pytest.raises(M.Unavailable):
+            run(conn, Fake(), config)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    with pytest.raises(M.Unavailable):
+        run(conn, Fake())
+    assert conn.execute("SELECT count(*) FROM assistant_run").fetchone()[0] == 0
+
+
+def test_the_cap_stops_the_call_and_stores_nothing(conn):
+    poll(conn, POLL)
+    f = Fake(reply(answer()))
+    with pytest.raises(M.Unavailable, match="cap"):
+        run(conn, f, cfg(monthly_cap_usd=0.05))
+    assert f.requests == [] and M.spent(conn, RUN) == 0
+    assert conn.execute("SELECT count(*) FROM assistant_run").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("stop", ["refusal", "max_tokens"])
+def test_declined_or_cut_off_runs_fail_and_count_their_cost(conn, stop):
+    poll(conn, POLL)
+    rid = run(conn, Fake(reply("{", stop=stop)))
+    assert conn.execute("SELECT status FROM assistant_run WHERE id = %s", (rid,)).fetchone()[0] == "failed"
+    assert M.spent(conn, RUN) > 0
+
+
+def test_service_errors(conn):
+    poll(conn, POLL)
+    req = httpx2.Request("POST", "https://example.test")
+    bad_key = anthropic.AuthenticationError("no", response=httpx2.Response(401, request=req), body=None)
+    rid = run(conn, Fake(bad_key))
+    assert M.spent(conn, RUN) == 0  # turned down, so not billed
+    run(conn, Fake(anthropic.APITimeoutError(request=req)))
+    assert M.spent(conn, RUN) > 0.05  # may have been billed: the most it could cost stays counted
+    assert conn.execute("SELECT status FROM assistant_run WHERE id = %s", (rid,)).fetchone()[0] == "failed"
+
+
+def test_notes_are_limited(conn):
+    with pytest.raises(ValueError):
+        R.save_note(conn, cfg(notes_max_chars=100), "ENG1", "x", "a" * 101, RUN)
+
+
+# ---------------------------------------------------------------- automatic runs
+
+
+def test_automatic_run_happens_once_and_only_in_its_window(conn):
+    poll(conn, POLL)
+    assert R.due(conn, cfg(), RUN - M1, Fake()) == []
+    f = Fake(reply(answer()), reply(answer()))
+    assert len(R.due(conn, cfg(), RUN, f)) == 1
+    assert R.due(conn, cfg(), RUN + 10 * M1, f) == [] and len(f.requests) == 1
+    assert R.due(conn, cfg(enabled=False), RUN, Fake()) == []
+
+
+# ---------------------------------------------------------------- scoring
+
+
+def result(conn, ev, hg, ag):
+    conn.execute("UPDATE event SET status = 'finished' WHERE id = %s", (ev,))
+    conn.execute(
+        "INSERT INTO football_result (event_id, home_goals, away_goals, source) VALUES (%s, %s, %s, 'test') "
+        "ON CONFLICT (event_id) DO UPDATE SET home_goals = EXCLUDED.home_goals, away_goals = EXCLUDED.away_goals",
+        (ev, hg, ag),
+    )
+    conn.commit()
+
+
+def test_accas_are_scored_with_void_legs_taken_out(conn):
+    poll(conn, POLL)
+    rid = run(conn, Fake(reply(answer(big=6, short=2))))
+    later = KO + timedelta(days=4)
+    for ev in EVENTS[:2]:
+        result(conn, ev, 1, 0)  # home wins, under 2.5
+    assert R.settle(conn, KO + timedelta(hours=3)) == 1  # short decided; big still waiting
+    for ev in EVENTS[2:5]:
+        result(conn, ev, 2, 1)
+    conn.execute("UPDATE event SET status = 'postponed' WHERE id = %s", (EVENTS[5],))
+    conn.commit()
+    assert R.settle(conn, later) == 1
+    got = {k: v for k, *v in conn.execute("SELECT kind, result, settled_price FROM assistant_pick WHERE run_id = %s", (rid,))}  # fmt: skip
+    assert got["short"] == ["won", pytest.approx(1.9**2)]
+    assert got["big"] == ["won", pytest.approx(1.95**5)]
+    rec = {r["kind"]: r for r in V.record(conn)}
+    assert rec["big"]["won"] == 1 and rec["big"]["profit"] == pytest.approx(1.95**5 - 1)
+
+
+def test_one_losing_leg_loses_the_acca(conn):
+    poll(conn, POLL)
+    run(conn, Fake(reply(answer(short=2))))
+    result(conn, EVENTS[0], 0, 3)  # away win and over 2.5: both accas have a losing leg
+    R.settle(conn, KO + timedelta(hours=3))
+    assert {r[0] for r in conn.execute("SELECT result FROM assistant_pick")} == {"lost"}
+
+
+# ---------------------------------------------------------------- page and API
+
+
+def test_page_shows_status_notes_runs_and_singles(conn):
+    poll(conn, POLL)
+    R.save_note(conn, cfg(), "ENG1", gameweek(conn).key, "Notes.", RUN)
+    run(conn, Fake(reply(answer())))
+    page = V.page(conn, cfg(), RUN)
+    gw = next(g for g in page["gameweeks"] if g["round"] == "20")
+    assert gw["notes"] == "Notes." and gw["runs"][0]["status"] == "ok" and len(gw["runs"][0]["picks"]) == 2
+    assert page["status"]["available"] is True
+    from fairline.api import schemas as S
+
+    assert S.AssistantPage.model_validate(page)
+
+
+def test_worst_cost_is_above_any_real_cost():
+    p = get_config().settings.assistant.prices["claude-opus-5-5"]
+    req = {"max_tokens": 1000, "messages": [{"role": "user", "content": "é" * 100}]}
+    assert M.worst_cost(req, p) >= (200 * 4 + 1000 * 20) / 1e6
