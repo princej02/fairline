@@ -16,10 +16,13 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 
 from fairline.api import schemas as S
 from fairline.api import services as svc
+from fairline.assistant import data as ai_data
+from fairline.assistant import run as run_ai
+from fairline.assistant import spend as ai_spend
+from fairline.assistant import view as ai_view
 from fairline.core import db
 from fairline.core.config import Config, get_config
 from fairline.edge import lines
-from fairline.study import helper as study
 from fairline.tracker import evidence as ev
 from fairline.tracker import service as tracker
 
@@ -55,6 +58,11 @@ def settings(config: Cfg):
 @app.get("/api/matchdays", response_model=list[S.Matchday])
 def matchdays(conn: Conn, config: Cfg, pool: str = "ENG", season: str | None = None):
     return svc.matchdays(conn, config, _pool(config, pool), season)
+
+
+@app.get("/api/board/days", response_model=S.BoardDays)
+def board_days(conn: Conn, config: Cfg):
+    return svc.board_days(conn, config, datetime.now(UTC))
 
 
 @app.get("/api/board", response_model=S.BoardOut)
@@ -179,14 +187,29 @@ def backtest(run_id: int, conn: Conn):
     return out
 
 
-@app.get("/api/study", response_model=S.StudyStatus)
-def study_status(conn: Conn, config: Cfg):
-    return study.status(conn, config)
+@app.get("/api/assistant", response_model=S.AssistantPage)
+def assistant_page(conn: Conn, config: Cfg):
+    run_ai.settle(conn, datetime.now(UTC), config.settings.tracker.postponed_void_hours)
+    return ai_view.page(conn, config, datetime.now(UTC))
 
 
-@app.post("/api/study", response_model=S.StudyAnswer)
-def study_ask(body: S.StudyIn, conn: Conn, config: Cfg):
+@app.put("/api/assistant/notes", status_code=204)
+def assistant_notes(body: S.AssistantNotesIn, conn: Conn, config: Cfg):
     try:
-        return study.ask(conn, config, body.question)
-    except study.Unavailable as e:
+        run_ai.save_note(conn, config, body.competition, body.gameweek, body.body, datetime.now(UTC))
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+@app.post("/api/assistant/run", response_model=S.AssistantPage)
+def assistant_run(body: S.AssistantRunIn, conn: Conn, config: Cfg):
+    """Run the AI now for one gameweek. It costs money, within the monthly cap."""
+    now = datetime.now(UTC)
+    gw = ai_data.find(conn, config, body.competition, body.gameweek, now)
+    if gw is None:
+        raise HTTPException(404, "That gameweek has no matches still to play.")
+    try:
+        run_ai.run(conn, config, gw, now, "manual")
+    except ai_spend.Unavailable as e:
         raise HTTPException(409, str(e)) from e
+    return ai_view.page(conn, config, now)

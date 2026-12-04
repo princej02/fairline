@@ -153,7 +153,7 @@ def test_replay_from_cache_restores_derived_baselines(env):
 
 
 def test_close_copies_only_lines_the_close_poll_priced(env):
-    """Pinnacle quotes 2.5 at T-3h, then moves its only line to 2.75 before the close. Its old 2.5
+    """Pinnacle quotes 2.5 at T-2h15m, then moves its only line to 2.75 before the close. Its old 2.5
     rows are still the latest on file, but the close poll never priced 2.5: the close must be the
     derived 2.5 (from 2.75), not the stale quoted one stamped with the close poll's time."""
     conn, api, client = env
@@ -161,7 +161,7 @@ def test_close_copies_only_lines_the_close_poll_priced(env):
 
     ko = KO_B + timedelta(days=1)
     api.fx = [("evC", "Arsenal", "Fulham", ko, lambda t: 2.75 if t >= ko - timedelta(minutes=30) else 2.5)]
-    for t in [ko - timedelta(hours=3), ko - timedelta(minutes=18)]:
+    for t in [ko - timedelta(hours=2, minutes=15), ko - timedelta(minutes=18)]:
         api.now = t
         assert all(p.status == "ok" for p in tick(conn, CFG, client, now=t).polls)
     c = eid(conn, "evC")

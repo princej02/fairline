@@ -10,7 +10,7 @@ const LINKS = [
   { href: "/tracker", label: "Tracker" },
   { href: "/acca", label: "Acca builder" },
   { href: "/backtests", label: "Backtests" },
-  { href: "/study", label: "Study" },
+  { href: "/accas", label: "AI accas" },
 ];
 
 export function Nav() {

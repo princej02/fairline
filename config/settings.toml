@@ -30,8 +30,8 @@ conservative_quantile = 0.25   # "conservative EV" uses this posterior quantile 
 
 # Accas. max_odds above applies to each leg (it is about model reliability per selection);
 # the combined price has its own cap.
-acca_max_legs = 4
-acca_max_combined_odds = 20.0
+acca_max_legs = 12
+acca_max_combined_odds = 1000.0
 
 [line_lab]                       # Phase 2, P2.1: suggestions from sharp prices, and combo break-even odds
 fresh_minutes = 5               # price age: green below this
@@ -66,7 +66,8 @@ reserve_credits = 10            # never spend the last few (manual checks, mista
 burst_days = 7                  # window polls may run this many days of allowance ahead of an even
                                 # monthly spend (weekend slates cluster); closing polls are exempt
 warn_at = 0.80                  # warn when this share of the month's budget is used
-poll_windows_hours = [24, 3]    # poll a league once each fixture enters these windows (3h = news re-score)
+poll_windows_hours = [24, 2.25] # poll a league once each fixture enters these windows. 2.25h gives the AI accas
+                                # (run 2h before a gameweek) odds about 15 minutes old
 window_tolerance_share = 0.34   # a poll up to this share of a window early covers it (T-24h <- T-32h)
 close_window_minutes = 20       # closing poll this long before kickoff
 close_max_age_minutes = 30      # a snapshot only counts as closing if polled this close to kickoff
@@ -139,14 +140,17 @@ currency = "GBP"
 stake_round_to = 1.0            # suggested stakes are rounded down to a multiple of this
 postponed_void_hours = 48       # void a leg whose match isn't played within this of its original kickoff
 
-[study]                          # Phase 2, P2.3b: read-only study helper. Sends your bets to Anthropic when you ask
+[assistant]                      # Phase 3, P3.A: AI acca suggestions. Sends your notes and the gameweek's odds to Anthropic
 enabled = false                 # also needs ANTHROPIC_API_KEY in .env
-model = "claude-opus-5-5"       # must be listed under [study.prices]
+model = "claude-opus-5-5"       # must be listed under [assistant.prices]
 monthly_cap_usd = 5.0           # calendar month, UTC. A call that could pass it is not made
-max_calls = 6                   # per question
-max_tokens = 6000               # per call, including the model's thinking
+max_tokens = 16000              # per call, including the model's thinking
+hours_before = 2.0              # runs this long before each gameweek's first kickoff
+big_min_legs = 6                # the big acca: at least this many legs, at most edge.acca_max_legs
+short_max_legs = 4              # the short acca: 2 to this many legs
+notes_max_chars = 20000         # your research notes per gameweek
 
-[study.prices]                  # dollars per million tokens, checked 2026-12-03. Update if Anthropic's change
+[assistant.prices]              # dollars per million tokens, checked 2026-12-03. Update if Anthropic's change
 "claude-opus-5-5" = { input = 4.0, output = 20.0 }
 "claude-sonnet-5-5" = { input = 2.0, output = 10.0 }
 "claude-haiku-5-5" = { input = 0.5, output = 2.5 }   # the higher, over-100K price, so the cap stays safe

@@ -6,6 +6,7 @@ from __future__ import annotations
 import threading
 from collections import defaultdict
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 import polars as pl
 import psycopg
@@ -52,6 +53,8 @@ _band_cache: dict[tuple[str, str], dict] = {}
 # blocks the event loop.
 _sampler_lock = threading.Lock()
 
+LONDON = ZoneInfo("Europe/London")
+
 
 def settings_out(config: Config) -> S.SettingsOut:
     e, st = config.settings.edge, config.settings
@@ -85,6 +88,29 @@ def matchdays(conn: psycopg.Connection, config: Config, pool: str, season: str |
         (comps, season, season),
     ).fetchall()
     return [S.Matchday(date=d, matches=n) for d, n in rows]
+
+
+def board_days(conn: psycopg.Connection, config: Config, now: datetime) -> S.BoardDays:
+    """Every matchday across all leagues, with matches per league, and today's date in London."""
+    pools = config.settings.models.dixon_coles.pools
+    comp_pool = {c: p for p, cs in pools.items() for c in cs}
+    rows = conn.execute(
+        """
+        SELECT to_char(e.starts_at AT TIME ZONE 'Europe/London', 'YYYY-MM-DD') d, c.code, count(*)
+        FROM event e JOIN season s ON s.id = e.season_id JOIN competition c ON c.id = s.competition_id
+        WHERE c.code = ANY(%s) GROUP BY 1, 2 ORDER BY 1
+        """,
+        (list(comp_pool),),
+    ).fetchall()
+    days: dict[str, dict[str, int]] = {}
+    for d, comp, n in rows:
+        by = days.setdefault(d, {})
+        by[comp_pool[comp]] = by.get(comp_pool[comp], 0) + n
+    today = now.astimezone(LONDON).date().isoformat()
+    return S.BoardDays(
+        today=today,
+        days=[S.BoardDay(date=d, matches=sum(by.values()), by_pool=by) for d, by in days.items()],
+    )
 
 
 def _bands(conn, config: Config, pool: str, day: str, event_ids: list[int]) -> dict:

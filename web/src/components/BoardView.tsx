@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
@@ -10,20 +10,35 @@ import { useAccaSlip } from "./AccaSlip";
 import { LogBetModal, type LogBetDraft } from "./LogBetModal";
 import { Badge, ErrorBox, Loading, ProbCell } from "./ui";
 
+const POOL_NAMES: Record<string, string> = { ENG: "England", ESP: "Spain", GER: "Germany", FRA: "France" };
+
+const dayLabel = (d: string) =>
+  new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Europe/London" });
+
 export function BoardView() {
   const params = useSearchParams();
   const router = useRouter();
   const path = usePathname();
   const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings });
-  const pool = params.get("pool") ?? "ENG";
   const strategy = (params.get("strategy") ?? settings.data?.default_strategy ?? "model_beats_ref") as StrategyName;
   const bands = params.get("bands") === "1";
-  const days = useQuery({ queryKey: ["matchdays", pool], queryFn: () => api.matchdays(pool) });
-  const date = params.get("date") ?? days.data?.find((d) => d.matches >= 5)?.date ?? days.data?.[0]?.date;
-  const board = useQuery({
-    queryKey: ["board", pool, date, strategy, bands],
-    queryFn: () => api.board(pool, date!, strategy, bands),
-    enabled: Boolean(date),
+  const days = useQuery({ queryKey: ["board-days"], queryFn: api.boardDays });
+  const list = days.data?.days ?? [];
+  const today = days.data?.today;
+  // today if it has matches, otherwise the next matchday; the last one if the season is over
+  const fallback = today ? (list.find((d) => d.date >= today) ?? list[list.length - 1])?.date : undefined;
+  const date = params.get("date") ?? fallback;
+  const at = list.findIndex((d) => d.date === date);
+  const prev = date ? [...list].reverse().find((d) => d.date < date)?.date : undefined;
+  const next = date ? list.find((d) => d.date > date)?.date : undefined;
+  const pools = Object.keys(settings.data?.pools ?? {});
+  const playing = pools.filter((p) => (list[at]?.by_pool[p] ?? 0) > 0);
+  const boards = useQueries({
+    queries: playing.map((pool) => ({
+      queryKey: ["board", pool, date, strategy, bands],
+      queryFn: () => api.board(pool, date!, strategy, bands),
+      enabled: Boolean(date),
+    })),
   });
   const [draft, setDraft] = useState<LogBetDraft | null>(null);
   const slip = useAccaSlip();
@@ -39,29 +54,37 @@ export function BoardView() {
 
   const strat = settings.data?.strategies.find((s) => s.name === strategy);
   const bankroll = settings.data?.bankroll ?? 0;
+  const navBtn = "rounded border border-line px-2.5 py-1.5 hover:bg-panel-2 disabled:opacity-40";
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end gap-4">
-        <div>
-          <h1 className="text-xl font-semibold">Value board</h1>
-          <p className="text-sm text-muted">
-            Priced 2h before each kickoff. Model EV and Pinnacle EV side by side. Only the sharp
-            reference beat the close in the P1.4 backtest.
-          </p>
+      <div>
+        <h1 className="text-xl font-semibold">Value board</h1>
+        <p className="text-sm text-muted">
+          Every league on one page, priced 2h before each kickoff. Model EV and Pinnacle EV side by side. Only the sharp
+          reference beat the close in the P1.4 backtest.
+        </p>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <button onClick={() => set({ date: prev ?? null })} disabled={!prev} className={navBtn} aria-label="Previous matchday">‹ Previous</button>
+        <div className="min-w-[14rem] px-1 text-center">
+          <div className="font-medium">{date ? dayLabel(date) : "…"}</div>
+          <div className="text-xs text-muted">
+            {date === today ? "Today" : date && today && date > today ? "Upcoming" : "Past"}
+            {list[at] && ` · ${list[at].matches} ${list[at].matches === 1 ? "match" : "matches"}`}
+          </div>
         </div>
-        <div className="ml-auto flex flex-wrap items-center gap-3 text-sm">
-          <select aria-label="Pool" value={pool} onChange={(e) => set({ pool: e.target.value, date: null })} className="rounded border border-line bg-panel px-2 py-1.5">
-            {Object.keys(settings.data?.pools ?? { ENG: [] }).map((p) => <option key={p}>{p}</option>)}
-          </select>
-          <select aria-label="Matchday" value={date ?? ""} onChange={(e) => set({ date: e.target.value })} className="num rounded border border-line bg-panel px-2 py-1.5">
-            {days.data?.map((d) => <option key={d.date} value={d.date}>{d.date} ({d.matches})</option>)}
-          </select>
-          <label className="flex items-center gap-1.5 text-muted" title="Run PyMC for this slate (about 5-10 s) to show credible intervals">
-            <input type="checkbox" checked={bands} onChange={(e) => set({ bands: e.target.checked ? "1" : null })} />
-            Uncertainty bands
-          </label>
-        </div>
+        <button onClick={() => set({ date: next ?? null })} disabled={!next} className={navBtn} aria-label="Next matchday">Next ›</button>
+        <button onClick={() => set({ date: null })} disabled={!params.get("date")} className={navBtn}>Today</button>
+        <label className="ml-2 flex items-center gap-1.5 text-muted">
+          Go to
+          <input type="date" value={date ?? ""} onChange={(e) => e.target.value && set({ date: e.target.value })} className="num rounded border border-line bg-panel px-2 py-1" />
+        </label>
+        <label className="ml-auto flex items-center gap-1.5 text-muted" title="Run PyMC for each league's slate (about 5-10 s each) to show credible intervals">
+          <input type="checkbox" checked={bands} onChange={(e) => set({ bands: e.target.checked ? "1" : null })} />
+          Uncertainty bands
+        </label>
       </div>
 
       <div className="flex flex-wrap gap-1 rounded-lg border border-line bg-panel p-1 text-sm" role="tablist" aria-label="Strategy">
@@ -81,61 +104,83 @@ export function BoardView() {
       </div>
       {strat && <p className="text-xs text-muted">{strat.description}</p>}
 
-      {board.isLoading || days.isLoading ? (
-        <Loading what={bands ? "Sampling PyMC bands" : "Pricing the slate"} />
-      ) : board.isError ? (
-        <ErrorBox error={board.error} />
-      ) : board.data ? (
-        <>
-          {board.data.notes.map((n) => <div key={n} className="text-xs text-warn">{n}</div>)}
-          <div className="overflow-x-auto rounded-lg border border-line">
-            <table className="w-full text-sm">
-              <thead className="bg-panel text-left text-xs text-muted">
-                <tr>
-                  <th className="px-3 py-2">Match</th>
-                  <th className="px-3 py-2">Pick</th>
-                  <th className="px-3 py-2">Book</th>
-                  <th className="px-3 py-2 text-right">Odds</th>
-                  <th className="px-3 py-2 text-right">Model p</th>
-                  <th className="px-3 py-2 text-right">Pinnacle p</th>
-                  <th className="px-3 py-2 text-right">Model EV</th>
-                  <th className="px-3 py-2 text-right">Pinnacle EV</th>
-                  <th className="px-3 py-2">Signals</th>
-                  <th className="px-3 py-2 text-right">Stake</th>
-                  <th className="px-3 py-2" />
-                </tr>
-              </thead>
-              <tbody>
-                {board.data.rows.length === 0 && (
-                  <tr><td colSpan={11} className="px-3 py-8 text-center text-muted">No picks pass this strategy&apos;s filters on this day.</td></tr>
-                )}
-                {board.data.rows.map((r) => (
-                  <Row
-                    key={`${r.event_id}-${r.market}-${r.selection}`}
-                    r={r}
-                    currency={settings.data?.currency ?? "GBP"}
-                    inSlip={slip.has(leg(r))}
-                    onAcca={() => slip.add(leg(r))}
-                    onLog={() =>
-                      setDraft({
-                        event_id: r.event_id, label: r.label, market: r.market as "1X2" | "OU", line: r.line,
-                        selection: r.selection, bookmaker: r.bookmaker, price: r.price,
-                        stake: r.stake_amount || Math.round(bankroll * 0.005 * 100) / 100,
-                        placed_at: r.decision_ts, p_model: r.p_model, strategy, suggested_stake_pct: r.stake_pct,
-                      })
-                    }
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="text-xs text-muted">
-            {board.data.evaluated_prices} prices evaluated. Stakes are {settings.data?.kelly_fraction}× Kelly, capped at{" "}
-            {pct(settings.data?.max_stake_pct)} per bet, {pct(settings.data?.max_match_exposure_pct)} per match and{" "}
-            {pct(settings.data?.max_slate_exposure_pct)} per slate, of a {bankroll} {settings.data?.currency} bankroll.
-          </p>
-        </>
-      ) : null}
+      {days.isLoading || settings.isLoading ? (
+        <Loading what="Loading matchdays" />
+      ) : days.isError ? (
+        <ErrorBox error={days.error} />
+      ) : at < 0 ? (
+        <p className="py-8 text-center text-sm text-muted">No matches in any league on this day.</p>
+      ) : (
+        playing.map((pool, i) => {
+          const board = boards[i];
+          return (
+            <section key={pool} className="space-y-2">
+              <h2 className="flex items-baseline gap-2 text-base font-semibold">
+                {POOL_NAMES[pool] ?? pool}
+                <span className="text-xs font-normal text-muted">{settings.data?.pools[pool]?.join(", ")} · {list[at].by_pool[pool]} {list[at].by_pool[pool] === 1 ? "match" : "matches"}</span>
+              </h2>
+              {board.isLoading ? (
+                <Loading what={bands ? "Sampling PyMC bands" : "Pricing the slate"} />
+              ) : board.isError ? (
+                <ErrorBox error={board.error} />
+              ) : board.data ? (
+                <>
+                  {board.data.notes.map((n) => <div key={n} className="text-xs text-warn">{n}</div>)}
+                  <div className="overflow-x-auto rounded-lg border border-line">
+                    <table className="w-full text-sm">
+                      <thead className="bg-panel text-left text-xs text-muted">
+                        <tr>
+                          <th className="px-3 py-2">Match</th>
+                          <th className="px-3 py-2">Pick</th>
+                          <th className="px-3 py-2">Book</th>
+                          <th className="px-3 py-2 text-right">Odds</th>
+                          <th className="px-3 py-2 text-right">Model p</th>
+                          <th className="px-3 py-2 text-right">Pinnacle p</th>
+                          <th className="px-3 py-2 text-right">Model EV</th>
+                          <th className="px-3 py-2 text-right">Pinnacle EV</th>
+                          <th className="px-3 py-2">Signals</th>
+                          <th className="px-3 py-2 text-right">Stake</th>
+                          <th className="px-3 py-2" />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {board.data.rows.length === 0 && (
+                          <tr><td colSpan={11} className="px-3 py-6 text-center text-muted">No picks pass this strategy&apos;s filters.</td></tr>
+                        )}
+                        {board.data.rows.map((r) => (
+                          <Row
+                            key={`${r.event_id}-${r.market}-${r.selection}`}
+                            r={r}
+                            currency={settings.data?.currency ?? "GBP"}
+                            inSlip={slip.has(leg(r))}
+                            onAcca={() => slip.add(leg(r))}
+                            onLog={() =>
+                              setDraft({
+                                event_id: r.event_id, label: r.label, market: r.market as "1X2" | "OU", line: r.line,
+                                selection: r.selection, bookmaker: r.bookmaker, price: r.price,
+                                stake: r.stake_amount || Math.round(bankroll * 0.005 * 100) / 100,
+                                placed_at: r.decision_ts, p_model: r.p_model, strategy, suggested_stake_pct: r.stake_pct,
+                              })
+                            }
+                          />
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <p className="text-xs text-muted">{board.data.evaluated_prices} prices evaluated.</p>
+                </>
+              ) : null}
+            </section>
+          );
+        })
+      )}
+      {settings.data && (
+        <p className="text-xs text-muted">
+          Stakes are {settings.data.kelly_fraction}× Kelly, capped at {pct(settings.data.max_stake_pct)} per bet,{" "}
+          {pct(settings.data.max_match_exposure_pct)} per match and {pct(settings.data.max_slate_exposure_pct)} per slate in each league,
+          of a {bankroll} {settings.data.currency} bankroll.
+        </p>
+      )}
       {draft && settings.data && (
         <LogBetModal draft={draft} books={settings.data.bettable_books} currency={settings.data.currency} onClose={() => setDraft(null)} />
       )}
