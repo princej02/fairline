@@ -446,6 +446,36 @@ export interface AssistantPage {
 
 export interface BoardDays { today: string; days: { date: string; matches: number; by_pool: Record<string, number> }[] }
 
+export interface PaperPick {
+  id: number;
+  saved_at: string;
+  event_id: number;
+  match: string;
+  kickoff: string;
+  market: "1X2" | "OU";
+  line: number | null;
+  selection: string;
+  bookmaker: string;
+  price: number;
+  sharp_chance: number;
+  value: number;
+  clv: number | null;
+  clv_note: string | null;
+  result: "won" | "lost" | "void" | null;
+}
+
+export interface PaperSummary {
+  saved: number;
+  settled: number;
+  won: number;
+  avg_clv: number | null;
+  with_clv: number;
+  beat_close: number | null;
+  profit: number;
+  since: string | null;
+  picks: PaperPick[];
+}
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -493,6 +523,7 @@ export const api = {
   runAssistant: (competition: string, gameweek: string) =>
     request<AssistantPage>("/api/assistant/run", { method: "POST", body: JSON.stringify({ competition, gameweek }) }),
   trackerEvidence: () => request<EvidenceTest[]>("/api/tracker/evidence"),
+  paper: () => request<PaperSummary>("/api/paper"),
   backtests: () => request<BacktestListItem[]>("/api/backtests"),
   backtest: (id: number) => request<Backtest>(`/api/backtests/${id}`),
 };
