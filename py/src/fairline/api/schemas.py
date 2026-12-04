@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date as Date
 from datetime import datetime
 from typing import Literal
 
@@ -176,6 +177,7 @@ class BetIn(BaseModel):
     source: Literal["board", "manual"] = "manual"
     suggested_stake_pct: float | None = None
     notes: str | None = None
+    is_test: bool = False  # never counts as evidence
 
 
 class BetLegOut(BaseModel):
@@ -210,6 +212,7 @@ class BetOut(BaseModel):
     source: str
     suggested_stake_pct: float | None
     notes: str | None
+    is_test: bool
     legs: list[BetLegOut]
 
 
@@ -231,6 +234,26 @@ class TrackerSummary(BaseModel):
     clv: CI | None = None
     execution_edge: CI | None = None
     clv_by_book: dict[str, dict[str, float | int | None]] = Field(default_factory=dict)
+
+
+class EvidencePoint(BaseModel):
+    day: Date
+    e: float
+
+
+class EvidenceTest(BaseModel):
+    strategy: str
+    rules: str
+    kind: Literal["clv", "profit"]
+    e: float
+    peak: float
+    threshold: float
+    reached_on: Date | None
+    slates: int
+    bets: int
+    waiting: int
+    path: list[EvidencePoint]
+    left_out: dict[str, int]
 
 
 class BacktestListItem(BaseModel):

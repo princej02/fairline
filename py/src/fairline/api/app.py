@@ -17,6 +17,7 @@ from fairline.api import schemas as S
 from fairline.api import services as svc
 from fairline.core import db
 from fairline.core.config import Config, get_config
+from fairline.tracker import evidence as ev
 from fairline.tracker import service as tracker
 
 app = FastAPI(title="Fairline API", version="0.1.0")
@@ -108,6 +109,7 @@ def create_bet(body: S.BetIn, conn: Conn, config: Cfg):
             body.source,
             body.suggested_stake_pct,
             body.notes,
+            body.is_test,
         )
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
@@ -135,6 +137,18 @@ def void_bet(bet_id: int, conn: Conn):
 @app.get("/api/tracker/summary", response_model=S.TrackerSummary)
 def tracker_summary(conn: Conn):
     return tracker.summary(conn)
+
+
+@app.get("/api/tracker/evidence", response_model=list[S.EvidenceTest])
+def tracker_evidence(conn: Conn, config: Cfg):
+    return [
+        S.EvidenceTest(
+            **{k: v for k, v in vars(t).items() if k != "path"},
+            threshold=ev.THRESHOLD,
+            path=[S.EvidencePoint(day=d, e=e) for d, e in t.path],
+        )
+        for t in ev.evidence(conn, config)
+    ]
 
 
 @app.get("/api/backtests", response_model=list[S.BacktestListItem])

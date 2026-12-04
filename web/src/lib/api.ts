@@ -153,6 +153,7 @@ export interface BetIn {
   source: "board" | "manual";
   suggested_stake_pct?: number | null;
   notes?: string | null;
+  is_test?: boolean;
 }
 
 export interface BetLeg {
@@ -187,6 +188,7 @@ export interface Bet {
   source: string;
   suggested_stake_pct: number | null;
   notes: string | null;
+  is_test: boolean;
   legs: BetLeg[];
 }
 
@@ -208,6 +210,21 @@ export interface TrackerSummary {
   clv: CI | null;
   execution_edge: CI | null;
   clv_by_book: Record<string, { n: number; mean: number | null }>;
+}
+
+export interface EvidenceTest {
+  strategy: string;
+  rules: string;
+  kind: "clv" | "profit";
+  e: number;
+  peak: number;
+  threshold: number;
+  reached_on: string | null;
+  slates: number;
+  bets: number;
+  waiting: number;
+  path: { day: string; e: number }[];
+  left_out: Record<string, number>;
 }
 
 export interface BacktestListItem {
@@ -306,6 +323,7 @@ export const api = {
   refreshBets: () => request<{ clv_filled: number; settled: number }>("/api/bets/refresh", { method: "POST" }),
   voidBet: (id: number) => request<Bet>(`/api/bets/${id}/void`, { method: "POST" }),
   trackerSummary: () => request<TrackerSummary>("/api/tracker/summary"),
+  trackerEvidence: () => request<EvidenceTest[]>("/api/tracker/evidence"),
   backtests: () => request<BacktestListItem[]>("/api/backtests"),
   backtest: (id: number) => request<Backtest>(`/api/backtests/${id}`),
 };

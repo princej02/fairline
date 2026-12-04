@@ -14,6 +14,7 @@ from fairline.core.config import get_config
 from fairline.edge.data import open_exposure_pct
 from fairline.ingest.football_data_co_uk.pipeline import ingest_season
 from fairline.ingest.football_data_co_uk.source import Download
+from fairline.tracker import evidence as E
 from fairline.tracker import service as T
 
 URL = os.environ.get("FAIRLINE_TEST_DATABASE_URL")
@@ -57,7 +58,7 @@ def team(conn, name):
 
 
 _pairs = iter([("Fulham", "Arsenal"), ("Everton", "Man United"), ("Arsenal", "Man United"), ("Fulham", "Everton"),
-               ("Everton", "Fulham"), ("Man United", "Arsenal"), ("Arsenal", "Fulham"), ("Man United", "Everton"), ("Everton", "Arsenal"), ("Fulham", "Man United"), ("Man United", "Fulham"), ("Arsenal", "Everton")])  # fmt: skip
+               ("Everton", "Fulham"), ("Man United", "Arsenal"), ("Arsenal", "Fulham"), ("Man United", "Everton"), ("Everton", "Arsenal"), ("Fulham", "Man United"), ("Man United", "Fulham"), ("Arsenal", "Everton"), ("Man United", "Arsenal")])  # fmt: skip
 
 
 def fixture(conn, ko):
@@ -195,3 +196,19 @@ def test_void_bets_drop_out_of_clv_and_pnl(conn):
     assert s["bets"] == 2 and s["settled"] == 1 and s["pnl"] == pytest.approx(11.0)
     assert s["clv"]["n"] == 1 and s["clv_by_book"]["williamhill"]["n"] == 1
     assert state(conn, keep)[0] == "won"
+
+
+def test_evidence_reads_settled_bets_and_skips_tests(conn):
+    ev = fixture(conn, SAT)
+    b = bet(conn, [(ev, 2.1)])
+    t = T.log_bet(conn, CFG, [T.LegIn(ev, "1X2", "home", 2.1)], "williamhill", 5, SAT - 3 * H, is_test=True)
+    conn.execute("UPDATE tracked_bet SET created_at = placed_at")
+    close_1x2(conn, ev, SAT - 10 * timedelta(minutes=1))
+    finish(conn, ev, 1, 0)
+    T.refresh(conn, CFG, now=SAT + 3 * H)
+    clv, profit = E.evidence(conn, CFG, now=SAT + 30 * H)
+    assert (clv.kind, clv.bets, clv.left_out) == ("clv", 1, {"test": 1})
+    assert (profit.kind, profit.bets) == ("profit", 1) and profit.e > 1
+    assert clv.rules == E.rules_fingerprint(CFG.settings.edge)
+    loaded = {x.id: x for x in E.load(conn, CFG, SAT + 30 * H)}
+    assert loaded[b].profit == pytest.approx(2.1) and loaded[t].is_test

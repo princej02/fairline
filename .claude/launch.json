@@ -4,7 +4,7 @@
     {
       "name": "api",
       "runtimeExecutable": "uv",
-      "runtimeArgs": ["run", "--directory", "py", "uvicorn", "fairline.api.app:app", "--port", "8000", "--reload", "--reload-dir", "py/src"],
+      "runtimeArgs": ["run", "--directory", "py", "uvicorn", "fairline.api.app:app", "--port", "8000", "--reload", "--reload-dir", "src"],
       "port": 8000
     },
     {
