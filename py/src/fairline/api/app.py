@@ -60,6 +60,11 @@ def matchdays(conn: Conn, config: Cfg, pool: str = "ENG", season: str | None = N
     return svc.matchdays(conn, config, _pool(config, pool), season)
 
 
+@app.get("/api/board/days", response_model=S.BoardDays)
+def board_days(conn: Conn, config: Cfg):
+    return svc.board_days(conn, config, datetime.now(UTC))
+
+
 @app.get("/api/board", response_model=S.BoardOut)
 def board(
     conn: Conn,

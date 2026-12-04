@@ -444,6 +444,8 @@ export interface AssistantPage {
   notes_max_chars: number;
 }
 
+export interface BoardDays { today: string; days: { date: string; matches: number; by_pool: Record<string, number> }[] }
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -469,6 +471,7 @@ const qs = (p: Record<string, string | number | boolean | null | undefined>) =>
 export const api = {
   settings: () => request<Settings>("/api/settings"),
   matchdays: (pool: string) => request<Matchday[]>(`/api/matchdays?${qs({ pool })}`),
+  boardDays: () => request<BoardDays>("/api/board/days"),
   board: (pool: string, date: string, strategy: StrategyName, bands: boolean) =>
     request<Board>(`/api/board?${qs({ pool, date, strategy, bands })}`),
   event: (id: number) => request<EventDetail>(`/api/events/${id}`),

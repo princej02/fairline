@@ -89,6 +89,17 @@ class Matchday(BaseModel):
     matches: int
 
 
+class BoardDay(BaseModel):
+    date: str
+    matches: int
+    by_pool: dict[str, int]
+
+
+class BoardDays(BaseModel):
+    today: str  # in London
+    days: list[BoardDay]  # oldest first
+
+
 class OddsPoint(BaseModel):
     ts: datetime
     price: float
