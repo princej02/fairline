@@ -50,6 +50,11 @@ def test_made_up_or_unsourced_numbers_fail(text):
     assert problems(text, RES)
 
 
+def test_bold_and_heading_marks_are_removed_but_nothing_else():
+    raw = "## Summary\n**Your CLV is -8.08%.** [R1]\n- 2 bets, so __very__ little. [R1]\nScore 2*3 stays."
+    assert H.plain_text(raw) == "Summary\nYour CLV is -8.08%. [R1]\n- 2 bets, so very little. [R1]\nScore 2*3 stays."
+
+
 def test_every_lookup_takes_no_input_so_nothing_can_be_injected():
     assert {t["name"] for t in K.TOOLS} == set(K.LOOKUPS)
     assert all(
@@ -193,8 +198,10 @@ def test_a_sourced_answer_is_shown_with_its_lookup(conn):
 def test_a_made_up_number_gets_one_retry_and_is_then_withheld(conn):
     out = ask(conn, Fake(reply(text("60% chance")), reply(text("61% chance"))))
     assert out["answer"] is None and "not shown" in out["problem"]
-    out = ask(conn, Fake(reply(text("60% chance")), reply(text("I cannot give a chance."))))
+    f = Fake(reply(text("60% chance")), reply(text("I cannot give a chance.")))
+    out = ask(conn, f)
     assert out["answer"] == "I cannot give a chance."
+    assert "Do not mention this check" in f.requests[1]["messages"][-1]["content"]
 
 
 @needs_db
