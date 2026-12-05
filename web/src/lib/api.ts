@@ -430,6 +430,7 @@ export interface AssistantRun {
   problem: string | null;
   cost_usd: number;
   picks: AssistantPick[];
+  files_used: string[]; // names of the research files this run read
 }
 
 export interface AssistantSingle {
@@ -457,6 +458,7 @@ export interface AssistantGameweek {
   matches: number;
   notes: string;
   notes_updated_at: string | null;
+  files: AssistantFile[];
   runs: AssistantRun[];
   singles: AssistantSingle[];
 }
@@ -469,7 +471,11 @@ export interface AssistantPage {
   record: AssistantRecord[];
   big_min_legs: number;
   notes_max_chars: number;
+  files_max_chars: number;
+  files: AssistantFile[]; // every upload, newest first
 }
+
+export interface AssistantFile { id: number; competition: string; gameweek: string; name: string; chars: number; uploaded_at: string }
 
 export interface BoardDays { today: string; days: { date: string; matches: number; by_pool: Record<string, number> }[] }
 
@@ -556,6 +562,13 @@ export const api = {
   assistant: () => request<AssistantPage>("/api/assistant"),
   saveNotes: (competition: string, gameweek: string, body: string) =>
     fetch("/api/assistant/notes", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ competition, gameweek, body }) }).then(async (r) => {
+      if (!r.ok) throw new ApiError(r.status, (await r.json().catch(() => ({}))).detail ?? r.statusText);
+    }),
+  addResearchFile: (competition: string, gameweek: string, name: string, body: string) =>
+    request<AssistantFile>("/api/assistant/files", { method: "POST", body: JSON.stringify({ competition, gameweek, name, body }) }),
+  researchFile: (id: number) => request<{ id: number; body: string }>(`/api/assistant/files/${id}`),
+  removeResearchFile: (id: number) =>
+    fetch(`/api/assistant/files/${id}`, { method: "DELETE" }).then(async (r) => {
       if (!r.ok) throw new ApiError(r.status, (await r.json().catch(() => ({}))).detail ?? r.statusText);
     }),
   runAssistant: (competition: string, gameweek: string) =>

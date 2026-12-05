@@ -454,6 +454,7 @@ class AssistantRun(BaseModel):
     problem: str | None
     cost_usd: float
     picks: list[AssistantPick]
+    files_used: list[str] = []  # names of the research files this run read
 
 
 class AssistantSingle(BaseModel):
@@ -481,6 +482,7 @@ class AssistantGameweek(BaseModel):
     matches: int
     notes: str
     notes_updated_at: datetime | None
+    files: list[AssistantFile] = []
     runs: list[AssistantRun]
     singles: list[AssistantSingle]
 
@@ -500,6 +502,29 @@ class AssistantPage(BaseModel):
     record: list[AssistantRecord]
     big_min_legs: int
     notes_max_chars: int
+    files_max_chars: int
+    files: list[AssistantFile]  # every upload, newest first: the history
+
+
+class AssistantFile(BaseModel):
+    id: int
+    competition: str
+    gameweek: str
+    name: str
+    chars: int
+    uploaded_at: datetime
+
+
+class AssistantFileIn(BaseModel):
+    competition: str
+    gameweek: str
+    name: str = Field(min_length=1, max_length=200)
+    body: str = Field(max_length=400000)
+
+
+class AssistantFileText(BaseModel):
+    id: int
+    body: str
 
 
 class AssistantNotesIn(BaseModel):

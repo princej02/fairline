@@ -17,6 +17,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 from fairline.api import schemas as S
 from fairline.api import services as svc
 from fairline.assistant import data as ai_data
+from fairline.assistant import files as ai_files
 from fairline.assistant import run as run_ai
 from fairline.assistant import spend as ai_spend
 from fairline.assistant import view as ai_view
@@ -221,6 +222,31 @@ def assistant_notes(body: S.AssistantNotesIn, conn: Conn, config: Cfg):
         run_ai.save_note(conn, config, body.competition, body.gameweek, body.body, datetime.now(UTC))
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+
+
+@app.post("/api/assistant/files", response_model=S.AssistantFile, status_code=201)
+def assistant_add_file(body: S.AssistantFileIn, conn: Conn, config: Cfg):
+    """Upload a research file (.md or .txt) for a league's gameweek. The browser sends its text."""
+    try:
+        fid = ai_files.add(conn, config, body.competition, body.gameweek, body.name, body.body, datetime.now(UTC))
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    return next(f for f in ai_files.listing(conn, body.competition, body.gameweek) if f["id"] == fid)
+
+
+@app.get("/api/assistant/files/{file_id}", response_model=S.AssistantFileText)
+def assistant_file(file_id: int, conn: Conn):
+    text = ai_files.body(conn, file_id)
+    if text is None:
+        raise HTTPException(404, "No such file.")
+    return {"id": file_id, "body": text}
+
+
+@app.delete("/api/assistant/files/{file_id}", status_code=204)
+def assistant_remove_file(file_id: int, conn: Conn):
+    """Delete an uploaded file. Runs that already read it keep its name and the text they sent."""
+    if not ai_files.remove(conn, file_id):
+        raise HTTPException(404, "No such file.")
 
 
 @app.post("/api/assistant/run", response_model=S.AssistantPage)

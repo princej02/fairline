@@ -7,6 +7,7 @@ from datetime import datetime
 import psycopg
 
 from fairline.assistant import data as D
+from fairline.assistant import files as F
 from fairline.assistant import spend as M
 from fairline.core.config import Config
 from fairline.edge import lines as L
@@ -26,13 +27,13 @@ def status(conn: psycopg.Connection, config: Config, now: datetime) -> dict:
 def _runs(conn, competition: str, key: str) -> list[dict]:
     runs = conn.execute(
         """
-        SELECT id, ran_at, trigger, status, problem, cost_usd::float FROM assistant_run
+        SELECT id, ran_at, trigger, status, problem, cost_usd::float, files_used FROM assistant_run
         WHERE competition = %s AND gameweek = %s ORDER BY ran_at DESC, id DESC LIMIT 5
         """,
         (competition, key),
     ).fetchall()
     out = []
-    for i, ran_at, trigger, st, problem, cost in runs:
+    for i, ran_at, trigger, st, problem, cost, files_used in runs:
         picks = conn.execute(
             """
             SELECT kind, summary, bookmaker, price, ai_chance, sharp_chance, legs, result, settled_price
@@ -42,6 +43,7 @@ def _runs(conn, competition: str, key: str) -> list[dict]:
         ).fetchall()
         out.append({
             "id": i, "ran_at": ran_at, "trigger": trigger, "status": st, "problem": problem, "cost_usd": cost,
+            "files_used": [f["name"] for f in files_used],
             "picks": [
                 dict(zip(("kind", "summary", "bookmaker", "price", "ai_chance", "sharp_chance", "legs", "result",
                           "settled_price"), p, strict=True))
@@ -89,6 +91,7 @@ def page(conn: psycopg.Connection, config: Config, now: datetime) -> dict:
         out.append({
             "competition": gw.competition, "gameweek": gw.key, "round": gw.round, "first_kickoff": gw.first_kickoff,
             "run_at": gw.run_at(config), "matches": len(gw.matches), "notes": body, "notes_updated_at": updated,
+            "files": F.listing(conn, gw.competition, gw.key),
             "runs": _runs(conn, gw.competition, gw.key),
             "singles": [
                 {"event_id": s.candidate.event_id, "match": s.candidate.label, "kickoff": s.candidate.starts_at,
@@ -101,4 +104,5 @@ def page(conn: psycopg.Connection, config: Config, now: datetime) -> dict:
         })  # fmt: skip
     return {"status": status(conn, config, now), "gameweeks": out, "record": record(conn),
             "big_min_legs": config.settings.assistant.big_min_legs,
-            "notes_max_chars": config.settings.assistant.notes_max_chars}  # fmt: skip
+            "notes_max_chars": config.settings.assistant.notes_max_chars,
+            "files_max_chars": config.settings.assistant.files_max_chars, "files": F.listing(conn)}  # fmt: skip
