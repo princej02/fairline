@@ -237,7 +237,8 @@ from fairline.assistant import run as _assistant  # noqa: E402
 
 @op
 def assistant_tick(context: OpExecutionContext) -> dict:
-    """Run the AI for each gameweek due (2 hours before its first kickoff), and score finished accas.
+    """Run the AI for each gameweek due (2 hours before its first kickoff), score accas as results come in,
+    and replace an acca that lost with a new one from the matches not started yet.
     Does nothing while [assistant] is switched off or there is no API key."""
     from datetime import UTC, datetime
 
@@ -246,9 +247,10 @@ def assistant_tick(context: OpExecutionContext) -> dict:
         now = datetime.now(UTC)
         ran = _assistant.due(conn, cfg, now)
         settled = _assistant.settle(conn, now, cfg.settings.tracker.postponed_void_hours)
-    if ran:
-        context.log.info(f"AI acca runs: {ran}")
-    return {"runs": ran, "settled": settled}
+        replaced = _assistant.replace_lost(conn, cfg, now)
+    if ran or replaced:
+        context.log.info(f"AI acca runs: {ran}; replacements for lost accas: {replaced}")
+    return {"runs": ran, "settled": settled, "replaced": replaced}
 
 
 @job

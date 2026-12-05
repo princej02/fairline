@@ -39,8 +39,12 @@ function draftFor(p: AssistantPick): LogBetDraft {
   };
 }
 
-function Acca({ p, now, onLog }: { p: AssistantPick; now: number; onLog: (d: LogBetDraft) => void }) {
+const LEG_ROW: Record<string, string> = { won: "bg-pos/10", lost: "bg-neg/15", void: "opacity-60", open: "" };
+
+function Acca({ p, now, onLog, meta }: { p: AssistantPick; now: number; onLog: (d: LogBetDraft) => void; meta?: React.ReactNode }) {
   const old = p.legs.some((l) => isOld(l.odds_checked, now));
+  const won = p.legs.filter((l) => l.result === "won").length;
+  const decided = p.legs.filter((l) => l.result).length;
   const unpriced = p.legs.filter((l) => l.best_price === null).length;
   const fair = 1 / p.sharp_chance;
   const started = now > 0 && p.legs.some((l) => Date.parse(l.kickoff) <= now);
@@ -50,7 +54,9 @@ function Acca({ p, now, onLog }: { p: AssistantPick; now: number; onLog: (d: Log
         <h3 className="font-medium">{p.kind === "big" ? "Big acca" : "Short acca"} · {p.legs.length} legs</h3>
         {p.kind === "short" && <Badge tone="muted">most likely to win, not guaranteed</Badge>}
         {p.result && <Badge tone={p.result === "won" ? "pos" : p.result === "lost" ? "neg" : "muted"}>{p.result}</Badge>}
+        {!p.result && decided > 0 && <span className="num text-xs text-pos">{won} of {p.legs.length} legs won so far</span>}
       </div>
+      {meta && <p className="mt-0.5 text-xs text-muted">{meta}</p>}
       <p className="mt-1 text-sm text-muted">{p.summary}</p>
       <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
         <div>
@@ -81,8 +87,12 @@ function Acca({ p, now, onLog }: { p: AssistantPick; now: number; onLog: (d: Log
           </thead>
           <tbody>
             {p.legs.map((l) => (
-              <tr key={l.event_id} className="border-t border-line align-top">
-                <td className="px-2 py-1.5"><Link href={`/events/${l.event_id}`} className="hover:text-ref">{l.match}</Link><div className="text-xs text-muted">{kickoff(l.kickoff)}</div></td>
+              <tr key={l.event_id} className={`border-t border-line align-top ${LEG_ROW[l.result ?? "open"]}`}>
+                <td className="px-2 py-1.5">
+                  <Link href={`/events/${l.event_id}`} className="hover:text-ref">{l.match}</Link>{" "}
+                  {l.result && <Badge tone={l.result === "won" ? "pos" : l.result === "lost" ? "neg" : "muted"}>{l.result === "lost" ? "lost the acca" : l.result}</Badge>}
+                  <div className="text-xs text-muted">{kickoff(l.kickoff)}</div>
+                </td>
                 <td className="whitespace-nowrap px-2 py-1.5">{selectionLabel(l.market, l.selection, l.line)}</td>
                 <td className="num px-2 py-1.5">
                   {l.best_price === null ? <span title="We have no bookmaker price for this market: check yours"><span className="text-muted">check</span><div className="text-xs text-muted">fair {odds(l.fair_odds)}</div></span> : odds(p.bookmaker ? l.prices[p.bookmaker] : l.best_price)}
@@ -99,33 +109,46 @@ function Acca({ p, now, onLog }: { p: AssistantPick; now: number; onLog: (d: Log
   );
 }
 
-function RunView({ r, now, onLog }: { r: AssistantRun; now: number; onLog: (d: LogBetDraft) => void }) {
+const TRIGGER: Record<AssistantRun["trigger"], string> = { schedule: "Automatic run", manual: "Run by you", replacement: "New one after a loss" };
+const runMeta = (r: AssistantRun) =>
+  `${TRIGGER[r.trigger]} at ${kickoff(r.ran_at)} · cost ${usd(r.cost_usd)}${r.files_used.length > 0 ? ` · read ${r.files_used.join(", ")}` : ""}`;
+
+/** The latest acca of each kind that has not lost; lost and older ones go under "earlier". */
+function Suggestions({ g, now, onLog }: { g: AssistantGameweek; now: number; onLog: (d: LogBetDraft) => void }) {
+  const [older, setOlder] = useState(false);
+  const all = g.runs.flatMap((r) => r.picks.map((p) => ({ p, r }))); // newest run first
+  const latest = (["big", "short"] as const).map((k) => all.find((x) => x.p.kind === k)).filter((x) => x !== undefined);
+  const current = latest.filter((x) => x.p.result !== "lost");
+  const lostNow = latest.filter((x) => x.p.result === "lost");
+  const earlier = all.filter((x) => !current.includes(x));
+  const problem = g.runs[0]?.status === "failed" ? g.runs[0].problem : null;
   return (
     <div className="space-y-3">
-      <p className="text-xs text-muted">
-        {r.trigger === "schedule" ? "Automatic run" : "Run by you"} at {kickoff(r.ran_at)} · cost {usd(r.cost_usd)}
-        {r.files_used.length > 0 && ` · read ${r.files_used.join(", ")}`}
-      </p>
-      {r.status === "failed" && <p className="text-sm text-warn">No suggestions: {r.problem}</p>}
-      {r.status === "running" && <p className="text-sm text-muted">Still running…</p>}
-      {r.picks.map((p) => <Acca key={p.kind} p={p} now={now} onLog={onLog} />)}
+      {g.runs[0]?.status === "running" && <p className="text-sm text-muted">Still running…</p>}
+      {problem && <p className="text-sm text-warn">Latest run gave no suggestions: {problem}</p>}
+      {lostNow.map(({ p }) => (
+        <p key={p.kind} className="text-sm text-muted">
+          The {p.kind} acca lost (shown under earlier accas). A new one is suggested within a few minutes from the matches not started yet,
+          when enough are left ({p.kind === "big" ? "6 or more" : "2 or more"}).
+        </p>
+      ))}
+      {current.length === 0 && lostNow.length === 0 && !problem && <p className="text-sm text-muted">No suggestions yet.</p>}
+      {current.map(({ p, r }) => <Acca key={`${r.id}${p.kind}`} p={p} now={now} onLog={onLog} meta={runMeta(r)} />)}
+      {earlier.length > 0 && (
+        <div>
+          <button onClick={() => setOlder(!older)} className="text-xs text-muted hover:text-text">{older ? "▾" : "▸"} {earlier.length} earlier acca{earlier.length > 1 ? "s" : ""} ({earlier.filter((x) => x.p.result === "lost").length} lost)</button>
+          {older && <div className="mt-2 space-y-4">{earlier.map(({ p, r }) => <Acca key={`${r.id}${p.kind}`} p={p} now={now} onLog={onLog} meta={runMeta(r)} />)}</div>}
+        </div>
+      )}
     </div>
   );
 }
 
-function GameweekCard({ g, now, canRun, maxChars, filesMaxChars, onLog }: { g: AssistantGameweek; now: number; canRun: boolean; maxChars: number; filesMaxChars: number; onLog: (d: LogBetDraft) => void }) {
+function GameweekCard({ g, now, canRun, filesMaxChars, onLog }: { g: AssistantGameweek; now: number; canRun: boolean; filesMaxChars: number; onLog: (d: LogBetDraft) => void }) {
   const qc = useQueryClient();
-  const [notes, setNotes] = useState(g.notes);
-  const [older, setOlder] = useState(false);
-  const save = useMutation({ mutationFn: () => api.saveNotes(g.competition, g.gameweek, notes), onSuccess: () => qc.invalidateQueries({ queryKey: ["assistant"] }) });
-  const run = useMutation({
-    mutationFn: async () => {
-      if (notes !== g.notes) await api.saveNotes(g.competition, g.gameweek, notes);
-      return api.runAssistant(g.competition, g.gameweek);
-    },
-    onSuccess: (page) => qc.setQueryData(["assistant"], page),
-  });
-  const [latest, ...rest] = g.runs;
+  const [showNotes, setShowNotes] = useState(false);
+  const clearNotes = useMutation({ mutationFn: () => api.saveNotes(g.competition, g.gameweek, ""), onSuccess: () => qc.invalidateQueries({ queryKey: ["assistant"] }) });
+  const run = useMutation({ mutationFn: () => api.runAssistant(g.competition, g.gameweek), onSuccess: (page) => qc.setQueryData(["assistant"], page) });
   const started = now > 0 && Date.parse(g.first_kickoff) <= now;
   return (
     <Card title={`${g.competition} · ${g.round ? `round ${g.round}` : g.gameweek.split(":")[1]}`}>
@@ -134,14 +157,18 @@ function GameweekCard({ g, now, canRun, maxChars, filesMaxChars, onLog }: { g: A
         {started ? "under way" : `the AI runs by itself at ${kickoff(g.run_at)}`}
       </p>
       <div className="mt-3">
-        <label className="text-xs text-muted" htmlFor={`notes-${g.gameweek}-${g.competition}`}>Your research for this gameweek: xG, injuries, team news</label>
-        <textarea id={`notes-${g.gameweek}-${g.competition}`} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={maxChars} rows={4} placeholder="Paste anything useful. It is sent to the AI with the odds." className="mt-1 w-full rounded border border-line bg-panel-2 px-3 py-2 text-sm" />
-        <div className="mt-1 flex flex-wrap items-center gap-2">
-          <button onClick={() => save.mutate()} disabled={save.isPending || notes === g.notes} className="rounded border border-line px-3 py-1 text-sm hover:bg-panel-2 disabled:opacity-40">{save.isPending ? "Saving…" : "Save notes"}</button>
+        <div className="flex flex-wrap items-center gap-2">
           <button onClick={() => run.mutate()} disabled={!canRun || run.isPending} className="rounded border border-line px-3 py-1 text-sm hover:bg-panel-2 disabled:opacity-40">{run.isPending ? "Running… (up to a minute or two)" : "Run now"}</button>
-          <span className="text-xs text-muted">{notes.length.toLocaleString()} / {maxChars.toLocaleString()} characters{g.notes_updated_at && ` · saved ${kickoff(g.notes_updated_at)}`}</span>
+          <span className="text-xs text-muted">Uses the research files below and the latest odds.</span>
         </div>
-        {save.isError && <ErrorBox error={save.error} />}
+        {g.notes && (
+          <div className="mt-2 text-xs text-muted">
+            <button onClick={() => setShowNotes(!showNotes)} className="hover:text-text">{showNotes ? "▾" : "▸"} Notes typed earlier ({g.notes.length.toLocaleString()} characters), still sent with the files</button>{" "}
+            <button onClick={() => window.confirm("Delete the notes typed earlier for this gameweek? This can't be undone.") && clearNotes.mutate()} className="hover:text-neg">delete</button>
+            {showNotes && <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap rounded border border-line bg-panel-2 p-2">{g.notes}</pre>}
+            {clearNotes.isError && <ErrorBox error={clearNotes.error} />}
+          </div>
+        )}
         {g.close_matches.length > 0 && (
           <div className="mt-3 rounded border border-line p-3 text-sm">
             <div className="text-xs text-muted">Close matches: the draw is likely enough to consider it, or a double chance. Pinnacle&apos;s chances:</div>
@@ -158,15 +185,7 @@ function GameweekCard({ g, now, canRun, maxChars, filesMaxChars, onLog }: { g: A
         <GameweekFiles competition={g.competition} gameweek={g.gameweek} files={g.files} maxChars={filesMaxChars} />
         {run.isError && <div className="mt-2"><ErrorBox error={run.error} /></div>}
       </div>
-      <div className="mt-4">
-        {latest ? <RunView r={latest} now={now} onLog={onLog} /> : <p className="text-sm text-muted">No suggestions yet.</p>}
-        {rest.length > 0 && (
-          <div className="mt-3">
-            <button onClick={() => setOlder(!older)} className="text-xs text-muted hover:text-text">{older ? "▾" : "▸"} {rest.length} earlier run{rest.length > 1 ? "s" : ""}</button>
-            {older && <div className="mt-2 space-y-4">{rest.map((r) => <RunView key={r.id} r={r} now={now} onLog={onLog} />)}</div>}
-          </div>
-        )}
-      </div>
+      <div className="mt-4"><Suggestions g={g} now={now} onLog={onLog} /></div>
       <div className="mt-4 border-t border-line pt-3">
         <h3 className="text-xs font-medium uppercase tracking-wider text-muted">Single value bets (Line Lab, no AI)</h3>
         {g.singles.length === 0 ? (
@@ -197,7 +216,7 @@ export default function AccasPage() {
       <div>
         <h1 className="text-xl font-semibold">AI accas</h1>
         <p className="text-sm text-muted">
-          Two hours before each gameweek, the AI suggests a big acca and a short one from your notes and the latest odds. The chances in
+          Two hours before each gameweek, the AI suggests a big acca and a short one from your research files and the latest odds. Legs turn green or red as matches finish, and an acca that loses is replaced by a new one from the matches not started yet. The chances in
           the AI column are its own judgement; Pinnacle&apos;s are shown beside them. You choose the stake.
         </p>
       </div>
@@ -236,7 +255,7 @@ export default function AccasPage() {
             </Card>
           )}
           {d.gameweeks.length === 0 ? <p className="text-sm text-muted">No gameweeks in the next few days.</p> : d.gameweeks.map((g) => (
-            <GameweekCard key={`${g.competition}${g.gameweek}`} g={g} now={now} canRun={d.status.available} maxChars={d.notes_max_chars} filesMaxChars={d.files_max_chars} onLog={setDraft} />
+            <GameweekCard key={`${g.competition}${g.gameweek}`} g={g} now={now} canRun={d.status.available} filesMaxChars={d.files_max_chars} onLog={setDraft} />
           ))}
         </>
       )}

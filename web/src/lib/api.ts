@@ -410,6 +410,7 @@ export interface AssistantLeg {
   flagged: boolean;
   chance_source: "pinnacle" | "score_grid";
   fair_odds: number | null;
+  result: "won" | "lost" | "void" | null; // filled in as soon as the match is decided
 }
 
 export interface AssistantPick {
@@ -427,12 +428,13 @@ export interface AssistantPick {
 export interface AssistantRun {
   id: number;
   ran_at: string;
-  trigger: "schedule" | "manual";
+  trigger: "schedule" | "manual" | "replacement";
   status: "running" | "ok" | "failed";
   problem: string | null;
   cost_usd: number;
   picks: AssistantPick[];
   files_used: string[]; // names of the research files this run read
+  kinds: string[]; // the accas it was asked for; a replacement asks only for those that lost
 }
 
 export interface AssistantSingle {

@@ -434,6 +434,7 @@ class AssistantLeg(BaseModel):
     flagged: bool
     chance_source: Literal["pinnacle", "score_grid"] = "pinnacle"
     fair_odds: float | None = None
+    result: Literal["won", "lost", "void"] | None = None  # filled in as soon as the match is decided
 
 
 class AssistantPick(BaseModel):
@@ -451,12 +452,13 @@ class AssistantPick(BaseModel):
 class AssistantRun(BaseModel):
     id: int
     ran_at: datetime
-    trigger: Literal["schedule", "manual"]
+    trigger: Literal["schedule", "manual", "replacement"]
     status: Literal["running", "ok", "failed"]
     problem: str | None
     cost_usd: float
     picks: list[AssistantPick]
     files_used: list[str] = []  # names of the research files this run read
+    kinds: list[str] = ["big", "short"]  # the accas it was asked for; a replacement asks only for those that lost
 
 
 class AssistantSingle(BaseModel):
