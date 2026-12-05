@@ -198,7 +198,7 @@ class BetLegOut(BaseModel):
     market: str
     line: float | None
     selection: str
-    price: float
+    price: float | None  # None for a combo's legs: the ticket has one price
     effective_price: float | None
     ref_book: str | None
     ref_fair_prob: float | None
@@ -225,6 +225,34 @@ class BetOut(BaseModel):
     notes: str | None
     is_test: bool
     legs: list[BetLegOut]
+    combo: ComboOut | None = None
+
+
+class ComboOut(BaseModel):
+    """A same-match Bet Builder. Chances come from a score grid fitted to Pinnacle: model estimates."""
+
+    family: Literal["result_ou", "result_btts"]
+    experimental: bool | None
+    p_ref: float | None  # grid chance when placed
+    execution_edge: float | None
+    source_line: float | None
+    close_p: float | None
+    close_source_line: float | None
+    clv: float | None  # an estimate, not market CLV
+    clv_note: str | None
+
+
+class ComboIn(BaseModel):
+    event_id: int
+    family: Literal["result_ou", "result_btts"]
+    result: Literal["home", "draw", "away"]
+    other: Literal["over", "under", "yes", "no"]
+    price: float = Field(gt=1, le=1000)
+    bookmaker: str
+    stake: float = Field(gt=0)
+    placed_at: datetime
+    notes: str | None = None
+    is_test: bool = False
 
 
 class CI(BaseModel):

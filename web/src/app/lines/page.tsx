@@ -16,7 +16,8 @@ function useServerNow(serverNow: string | undefined, fetchedAt: number) {
     const t = setInterval(() => setTick(Date.now()), 5000);
     return () => clearInterval(t);
   }, []);
-  return serverNow ? Date.parse(serverNow) + Math.max(0, tick - fetchedAt) : 0;
+  // fetchedAt is 0 while a new query shows the previous data: count no time as passed then
+  return serverNow ? Date.parse(serverNow) + (fetchedAt ? Math.max(0, tick - fetchedAt) : 0) : 0;
 }
 
 const ageMin = (iso: string, now: number) => Math.max(0, (now - Date.parse(iso)) / 60_000);
@@ -38,9 +39,10 @@ const comboLabel = (c: Pick<LineCombo, "result" | "other">) =>
   `${{ home: "Home", draw: "Draw", away: "Away" }[c.result]} + ${{ over: "Over 2.5", under: "Under 2.5", yes: "both score", no: "not both score" }[c.other]}`;
 
 type SetTyped = (t: TypedPrice) => void;
+type LogCombo = (eventId: number, label: string, c: Pick<LineCombo, "family" | "result" | "other">, price: number, stake?: number, stakePct?: number | null) => void;
 const typedKey = (t: Omit<TypedPrice, "price">) => `${t.event_id}:${t.family}:${t.result}:${t.other}`;
 
-function ComboRow({ c, old, eventId, onTyped }: { c: LineCombo; old: boolean; eventId: number; onTyped: SetTyped }) {
+function ComboRow({ c, old, eventId, label, onTyped, onLog }: { c: LineCombo; old: boolean; eventId: number; label: string; onTyped: SetTyped; onLog: LogCombo }) {
   const [typed, setTyped] = useState("");
   const price = Number(typed);
   const valid = price > 1;
@@ -59,11 +61,12 @@ function ComboRow({ c, old, eventId, onTyped }: { c: LineCombo; old: boolean; ev
       <td className="whitespace-nowrap px-2 py-1.5 text-xs">
         {!valid ? null : enough ? <span className={doubts ? "text-warn" : "text-pos"}>above minimum ({signedPct(c.p * price - 1)}){doubts && `, but ${doubts}`}</span> : price >= c.break_even ? <span className="text-warn">above break-even, below minimum</span> : <span className="text-neg">below break-even</span>}
       </td>
+      <td className="px-2 py-1.5">{valid && <button onClick={() => onLog(eventId, label, c, price)} className="rounded border border-line px-2 py-1 text-xs hover:bg-panel-2" title="Log a Bet Builder you placed at this price">Log bet</button>}</td>
     </tr>
   );
 }
 
-function MatchCombos({ m, now, lab, onTyped }: { m: LineMatch; now: number; lab: Lines; onTyped: SetTyped }) {
+function MatchCombos({ m, now, lab, onTyped, onLog }: { m: LineMatch; now: number; lab: Lines; onTyped: SetTyped; onLog: LogCombo }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="border-t border-line py-2">
@@ -81,9 +84,9 @@ function MatchCombos({ m, now, lab, onTyped }: { m: LineMatch; now: number; lab:
           </p>
           <table className="w-full text-sm">
             <thead className="text-left text-xs text-muted">
-              <tr>{["Combo", "Chance", "If unrelated", "Break-even", "Minimum", "Bookmaker price", ""].map((h) => <th key={h} className="px-2 py-1">{h}</th>)}</tr>
+              <tr>{["Combo", "Chance", "If unrelated", "Break-even", "Minimum", "Bookmaker price", "", ""].map((h, i) => <th key={i} className="px-2 py-1">{h}</th>)}</tr>
             </thead>
-            <tbody>{m.combos.map((c) => <ComboRow key={`${c.family}${c.result}${c.other}`} c={c} eventId={m.event_id} onTyped={onTyped} old={!m.polled_at || ageMin(m.polled_at, now) >= lab.stale_minutes} />)}</tbody>
+            <tbody>{m.combos.map((c) => <ComboRow key={`${c.family}${c.result}${c.other}`} c={c} eventId={m.event_id} label={m.label} onTyped={onTyped} onLog={onLog} old={!m.polled_at || ageMin(m.polled_at, now) >= lab.stale_minutes} />)}</tbody>
           </table>
         </div>
       )}
@@ -112,6 +115,13 @@ export default function LinesPage() {
   });
   const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings });
   const [draft, setDraft] = useState<LogBetDraft | null>(null);
+  const logCombo: LogCombo = (eventId, label, c, price, stake = 0, stakePct = null) =>
+    setDraft({
+      event_id: eventId, label, market: "1X2", line: null, selection: c.result,
+      bookmaker: settings.data?.bettable_books.find((b) => !b.startsWith("betfair")) ?? "", price, stake,
+      placed_at: new Date().toISOString(), p_model: null, strategy: "combo", suggested_stake_pct: stakePct,
+      combo: { family: c.family, result: c.result, other: c.other, label: comboLabel(c) },
+    });
   const now = useServerNow(q.data?.now, q.dataUpdatedAt);
   const lab = q.data;
   const cur = settings.data?.currency ?? "GBP";
@@ -172,10 +182,11 @@ export default function LinesPage() {
                     <span className="font-medium">{c.label}: {comboLabel(c)}</span> at <span className="num">{odds(c.price)}</span>, stake{" "}
                     <b className="num">{c.stake_amount > 0 ? money(c.stake_amount, cur) : c.capped_by.length ? "none, no room left" : `none, under ${money(lab.stake_round_to, cur)}`}</b>
                     {c.instead_of_single && " "}
-                    {c.instead_of_single && <Badge tone="warn">instead of the single</Badge>}
+                    {c.instead_of_single && <Badge tone="warn">instead of the single</Badge>}{" "}
+                    <button disabled={!settings.data} onClick={() => logCombo(c.event_id, c.label, c, c.price, c.stake_amount, c.stake_pct)} className="ml-2 rounded border border-line px-2 py-0.5 text-xs hover:bg-panel-2 disabled:opacity-40">Log bet</button>
                     <div className="text-xs text-muted">
                       Sized on a cautious {pct(c.p_cautious)} chance (our estimate is {pct(c.p)}). From the price you typed. Choosing a combo over a single
-                      could not be tested on past odds, and the tracker cannot log combos yet. Do not take both.
+                      could not be tested on past odds. Logged combos are tracked on their own, with an estimated CLV. Do not take both.
                     </div>
                   </li>
                 ))}
@@ -197,7 +208,7 @@ export default function LinesPage() {
               Check the price age: old prices make these chances old too.
             </p>
             <div className="mt-3">
-              {lab.matches.length === 0 ? <p className="text-sm text-muted">No matches coming up.</p> : lab.matches.map((m) => <MatchCombos key={m.event_id} m={m} now={now} lab={lab} onTyped={onTyped} />)}
+              {lab.matches.length === 0 ? <p className="text-sm text-muted">No matches coming up.</p> : lab.matches.map((m) => <MatchCombos key={m.event_id} m={m} now={now} lab={lab} onTyped={onTyped} onLog={logCombo} />)}
             </div>
           </Card>
         </>

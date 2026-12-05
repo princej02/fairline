@@ -178,7 +178,8 @@ def load(conn: psycopg.Connection, config: Config, now: datetime) -> list[EvBet]
     rows = conn.execute(
         """
         SELECT b.id, b.strategy, b.rules, b.created_at, b.status, b.is_test, b.stake::float, b.pnl::float,
-               l.event_id, l.kickoff_at, l.effective_price::float, l.close_fair_prob, l.clv_note, l.result
+               l.event_id, l.kickoff_at, l.effective_price::float, l.close_fair_prob, l.clv_note, l.result,
+               b.combo_family, b.price::float, b.combo_close_p, b.combo_clv_note
         FROM tracked_bet b JOIN tracked_bet_leg l ON l.bet_id = b.id ORDER BY b.id, l.leg_no
         """
     ).fetchall()
@@ -193,7 +194,12 @@ def load(conn: psycopg.Connection, config: Config, now: datetime) -> list[EvBet]
         # A missing close is final once noted, or long after kickoff.
         missing = any(lg[11] is None and (lg[12] is not None or now > lg[9] + grace) for lg in live)
         clv = None
-        if live and all(lg[11] is not None for lg in live):
+        combo, price, combo_close, combo_note = legs[0][14:18]
+        if combo:  # a Bet Builder: one estimated chance for the ticket (tracker.combo), its own test
+            strategy = "combo"
+            missing = combo_close is None and (combo_note is not None or now > max(kos) + grace)
+            clv = None if combo_close is None or not live else price * combo_close
+        elif live and all(lg[11] is not None for lg in live):
             clv = 1.0
             for lg in live:
                 clv *= lg[10] * lg[11]

@@ -2,7 +2,7 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { api, type Bet, type BetIn } from "@/lib/api";
+import { api, type Bet, type BetIn, type ComboIn } from "@/lib/api";
 import { book, odds, pct, selectionLabel, signedPct } from "@/lib/format";
 import { Badge } from "./ui";
 
@@ -21,6 +21,8 @@ export interface LogBetDraft {
   suggested_stake_pct: number | null;
   /** An acca: every leg, each with the price you took. The top-level leg fields describe the first. */
   legs?: { event_id: number; label: string; market: "1X2" | "OU"; line: number | null; selection: string; price: number }[];
+  /** A same-match Bet Builder: one ticket at one price. `price` is the Bet Builder price. */
+  combo?: { family: ComboIn["family"]; result: ComboIn["result"]; other: ComboIn["other"]; label: string };
 }
 
 const toLocalInput = (iso: string) => {
@@ -42,8 +44,10 @@ export function LogBetModal({ draft, books, currency, onClose }: { draft: LogBet
   const acca = Boolean(draft.legs && draft.legs.length > 1);
   const combined = legPrices.reduce((p, x) => p * Number(x), 1);
 
+  const combo = draft.combo;
+  const bookChoices = combo ? books.filter((b) => !b.startsWith("betfair")) : books; // exchanges have no Bet Builders
   const m = useMutation({
-    mutationFn: (body: BetIn) => api.createBet(body),
+    mutationFn: (body: BetIn | ComboIn) => ("legs" in body ? api.createBet(body) : api.createCombo(body)),
     onSuccess: (bet) => {
       setSaved(bet);
       qc.invalidateQueries({ queryKey: ["bets"] });
@@ -54,6 +58,13 @@ export function LogBetModal({ draft, books, currency, onClose }: { draft: LogBet
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (combo) {
+      m.mutate({
+        event_id: draft.event_id, family: combo.family, result: combo.result, other: combo.other, price: Number(price),
+        bookmaker, stake: Number(stake), placed_at: new Date(placedAt).toISOString(), notes: notes || null, is_test: isTest,
+      });
+      return;
+    }
     m.mutate({
       legs: acca
         ? draft.legs!.map((l, i) => ({ event_id: l.event_id, market: l.market, selection: l.selection, line: l.line, price: Number(legPrices[i]), p_model: null }))
@@ -75,9 +86,24 @@ export function LogBetModal({ draft, books, currency, onClose }: { draft: LogBet
       <div className="w-full max-w-md rounded-lg border border-line bg-panel p-5" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Log bet">
         <h2 className="text-base font-semibold">Log a bet you placed</h2>
         <p className="mt-1 text-sm text-muted">
-          {acca ? `${draft.legs!.length}-leg acca` : `${draft.label} · ${selectionLabel(draft.market, draft.selection, draft.line)}`}
+          {combo ? `${draft.label} · ${combo.label} (Bet Builder)` : acca ? `${draft.legs!.length}-leg acca` : `${draft.label} · ${selectionLabel(draft.market, draft.selection, draft.line)}`}
         </p>
-        {saved && leg ? (
+        {saved && saved.combo ? (
+          <div className="mt-4 space-y-2 text-sm">
+            <div className="text-pos">Logged as bet #{saved.id} ({saved.status}).</div>
+            {saved.combo.p_ref === null ? (
+              <div className="text-muted">No score grid at placement: {saved.combo.clv_note}. It is still tracked and settled.</div>
+            ) : (
+              <div>
+                Estimated chance {pct(saved.combo.p_ref)} from Pinnacle&apos;s prices, so{" "}
+                <span className={`num ${(saved.combo.execution_edge ?? 0) < 0 ? "text-neg" : "text-pos"}`}>{signedPct(saved.combo.execution_edge)}</span> at placement.
+                <div className="text-xs text-muted">A model estimate, not a market price. Its CLV is estimated the same way at the close.</div>
+              </div>
+            )}
+            {saved.combo.experimental && <Badge tone="warn">experimental: not shown reliable for this combo</Badge>}
+            <button onClick={onClose} className="mt-3 rounded bg-panel-2 px-3 py-1.5 text-sm">Close</button>
+          </div>
+        ) : saved && leg ? (
           <div className="mt-4 space-y-2 text-sm">
             <div className="text-pos">Logged as bet #{saved.id} ({saved.status}).</div>
             <div>
@@ -100,7 +126,7 @@ export function LogBetModal({ draft, books, currency, onClose }: { draft: LogBet
             <label className="col-span-2 flex flex-col gap-1">
               <span className="text-muted">Bookmaker</span>
               <select value={bookmaker} onChange={(e) => setBookmaker(e.target.value)} className="rounded border border-line bg-panel-2 px-2 py-1.5">
-                {books.map((b) => <option key={b} value={b}>{book(b)}</option>)}
+                {bookChoices.map((b) => <option key={b} value={b}>{book(b)}</option>)}
               </select>
             </label>
             {acca ? (
@@ -116,7 +142,7 @@ export function LogBetModal({ draft, books, currency, onClose }: { draft: LogBet
               </div>
             ) : (
               <label className="flex flex-col gap-1">
-                <span className="text-muted">Odds taken</span>
+                <span className="text-muted">{combo ? "Bet Builder price" : "Odds taken"}</span>
                 <input value={price} onChange={(e) => setPrice(e.target.value)} inputMode="decimal" className="num rounded border border-line bg-panel-2 px-2 py-1.5" />
               </label>
             )}
@@ -137,7 +163,7 @@ export function LogBetModal({ draft, books, currency, onClose }: { draft: LogBet
               <input type="checkbox" checked={isTest} onChange={(e) => setIsTest(e.target.checked)} />
               <span>Test bet <span className="text-xs text-muted">(never counts as evidence)</span></span>
             </label>
-            {!acca && <div className="col-span-2 text-xs text-muted">
+            {!acca && !combo && <div className="col-span-2 text-xs text-muted">
               Suggested: <span className="num">{odds(draft.price)}</span> at {book(draft.bookmaker)}, stake{" "}
               <span className="num">{draft.stake}</span> ({pct(draft.suggested_stake_pct, 2)} of bankroll, after caps)
             </div>}
