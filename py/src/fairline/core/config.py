@@ -108,11 +108,17 @@ class TheOddsApiSettings(BaseModel):
     tick_minutes: float = Field(gt=0)
     cache_dir: str
     derived_rho_default: float = Field(default=-0.03, ge=-0.3, le=0.3)  # when a league has no model fit yet
+    # P3.1 extra checks (docs/extra-checks-rule.md). 0 credits turns them off.
+    extra_check_minutes: float = Field(default=60, gt=0)
+    extra_near_gap: float = Field(default=0.015, ge=0, le=0.1)
+    extra_monthly_credits: int = Field(default=0, ge=0)
 
     @model_validator(mode="after")
     def _close_after_window(self):
         if self.close_max_age_minutes < self.close_window_minutes + self.tick_minutes:
             raise ValueError("close_max_age_minutes must cover close_window_minutes + one tick")
+        if self.extra_check_minutes < self.close_window_minutes + self.tick_minutes:
+            raise ValueError("extra_check_minutes must come at least one tick before the closing poll")
         return self
 
 

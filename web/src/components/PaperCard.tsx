@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { api } from "@/lib/api";
+import { api, type PaperSummary } from "@/lib/api";
 import { book, kickoff, odds, pct, selectionLabel, signedPct } from "@/lib/format";
 import { Badge, Card, ErrorBox, Loading } from "./ui";
 
@@ -26,6 +26,7 @@ export function PaperCard() {
             <span>{d.won} won of {d.settled} settled</span>
             <span>Profit at 1 unit: <span className={d.profit >= 0 ? "text-pos" : "text-neg"}>{d.profit.toFixed(2)}</span></span>
           </div>
+          {d.by_check.length > 0 && <ChecksTable d={d} />}
           <div className="mt-3 overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="text-left text-xs text-muted">
@@ -49,5 +50,32 @@ export function PaperCard() {
         </>
       ))}
     </Card>
+  );
+}
+
+const KIND: Record<string, string> = { window: "Scheduled (T-24h, T-2h15)", extra: "Extra (T-60m, near misses)", close: "Closing (T-20m)" };
+
+/** P3.1's measure: new paper picks per credit, by kind of odds check (docs/extra-checks-rule.md). */
+function ChecksTable({ d }: { d: PaperSummary }) {
+  return (
+    <div className="mt-3 overflow-x-auto">
+      <div className="mb-1 text-xs text-muted">Odds checks{d.checks_since && ` since ${kickoff(d.checks_since)}`}: new paper picks per credit spent</div>
+      <table className="text-sm">
+        <thead className="text-left text-xs text-muted">
+          <tr>{["Check", "Checks", "Credits", "New picks", "Per 10 credits"].map((h) => <th key={h} className="px-2 py-1">{h}</th>)}</tr>
+        </thead>
+        <tbody>
+          {d.by_check.map((c) => (
+            <tr key={c.kind} className="border-t border-line">
+              <td className="px-2 py-1.5">{KIND[c.kind] ?? c.kind}</td>
+              <td className="num px-2 py-1.5">{c.checks}</td>
+              <td className="num px-2 py-1.5">{c.credits}</td>
+              <td className="num px-2 py-1.5">{c.picks}</td>
+              <td className="num px-2 py-1.5">{c.per_credit === null ? "—" : (c.per_credit * 10).toFixed(2)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
