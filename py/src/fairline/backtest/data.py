@@ -65,6 +65,11 @@ def closing(conn: psycopg.Connection, event_ids: list[int], s: EdgeSettings):
     return {k: v[0] for k, v in p_close.items()}, close_price
 
 
+def is_void(market: str, hg: int, ag: int) -> bool:
+    """A finished match that still voids the bet: draw no bet on a draw."""
+    return market == "DNB" and hg == ag
+
+
 def outcome(market: str, selection: str, line: float | None, hg: int, ag: int) -> bool:
     if market == "1X2":
         return {"home": hg > ag, "draw": hg == ag, "away": hg < ag}[selection]
@@ -72,4 +77,8 @@ def outcome(market: str, selection: str, line: float | None, hg: int, ag: int) -
         return {"over": hg + ag > line, "under": hg + ag < line}[selection]
     if market == "BTTS":
         return {"yes": hg > 0 and ag > 0, "no": hg == 0 or ag == 0}[selection]
+    if market == "DC":  # double chance
+        return {"home_draw": hg >= ag, "draw_away": hg <= ag, "home_away": hg != ag}[selection]
+    if market == "DNB":  # draw no bet: a draw is void, see is_void
+        return {"home": hg > ag, "away": hg < ag}[selection]
     raise ValueError(market)

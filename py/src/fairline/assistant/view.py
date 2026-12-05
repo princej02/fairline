@@ -8,6 +8,7 @@ import psycopg
 
 from fairline.assistant import data as D
 from fairline.assistant import files as F
+from fairline.assistant import run as R
 from fairline.assistant import spend as M
 from fairline.core.config import Config
 from fairline.edge import lines as L
@@ -88,10 +89,16 @@ def page(conn: psycopg.Connection, config: Config, now: datetime) -> dict:
     out = []
     for gw in gws:
         body, updated = notes.get((gw.competition, gw.key), ("", None))
+        options = D.legs(conn, config, gw, now)
+        labels = {lg.event_id: (lg.label, lg.kickoff) for lg in options}
+        close = [
+            {"event_id": ev, "match": labels[ev][0], "kickoff": labels[ev][1], **p}
+            for ev, p in R.close_matches(options, config.settings.assistant.close_draw).items()
+        ]
         out.append({
             "competition": gw.competition, "gameweek": gw.key, "round": gw.round, "first_kickoff": gw.first_kickoff,
             "run_at": gw.run_at(config), "matches": len(gw.matches), "notes": body, "notes_updated_at": updated,
-            "files": F.listing(conn, gw.competition, gw.key),
+            "files": F.listing(conn, gw.competition, gw.key), "close_matches": close,
             "runs": _runs(conn, gw.competition, gw.key),
             "singles": [
                 {"event_id": s.candidate.event_id, "match": s.candidate.label, "kickoff": s.candidate.starts_at,
@@ -105,4 +112,5 @@ def page(conn: psycopg.Connection, config: Config, now: datetime) -> dict:
     return {"status": status(conn, config, now), "gameweeks": out, "record": record(conn),
             "big_min_legs": config.settings.assistant.big_min_legs,
             "notes_max_chars": config.settings.assistant.notes_max_chars,
-            "files_max_chars": config.settings.assistant.files_max_chars, "files": F.listing(conn)}  # fmt: skip
+            "files_max_chars": config.settings.assistant.files_max_chars, "files": F.listing(conn),
+            "close_draw": config.settings.assistant.close_draw}  # fmt: skip

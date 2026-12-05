@@ -137,7 +137,7 @@ export interface AccaOut {
 
 export interface BetLegIn {
   event_id: number;
-  market: "1X2" | "OU";
+  market: "1X2" | "OU" | "DC" | "DNB" | "BTTS";
   selection: string;
   price: number;
   line: number | null;
@@ -397,17 +397,19 @@ export interface AssistantLeg {
   event_id: number;
   match: string;
   kickoff: string;
-  market: "1X2" | "OU";
+  market: "1X2" | "OU" | "DC" | "DNB" | "BTTS";
   line: number | null;
   selection: string;
   ai_chance: number;
   sharp_chance: number;
   reason: string;
-  best_price: number;
-  best_book: string;
+  best_price: number | null; // null: we have no bookmaker price, you check it
+  best_book: string | null;
   prices: Record<string, number>;
   odds_checked: string;
   flagged: boolean;
+  chance_source: "pinnacle" | "score_grid";
+  fair_odds: number | null;
 }
 
 export interface AssistantPick {
@@ -459,6 +461,7 @@ export interface AssistantGameweek {
   notes: string;
   notes_updated_at: string | null;
   files: AssistantFile[];
+  close_matches: AssistantCloseMatch[];
   runs: AssistantRun[];
   singles: AssistantSingle[];
 }
@@ -473,7 +476,11 @@ export interface AssistantPage {
   notes_max_chars: number;
   files_max_chars: number;
   files: AssistantFile[]; // every upload, newest first
+  close_draw: number;
 }
+
+/** A match where Pinnacle's draw chance is at least close_draw: the draw or a double chance is worth a look. */
+export interface AssistantCloseMatch { event_id: number; match: string; kickoff: string; home: number; draw: number; away: number }
 
 export interface AssistantFile { id: number; competition: string; gameweek: string; name: string; chars: number; uploaded_at: string }
 

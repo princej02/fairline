@@ -15,6 +15,8 @@ export const kickoff = (iso: string) =>
 export const selectionLabel = (market: string, selection: string, line: number | null) =>
   market === "1X2" ? { home: "Home", draw: "Draw", away: "Away" }[selection] ?? selection
     : market === "BTTS" ? (selection === "yes" ? "Both score" : "Not both score")
+    : market === "DC" ? ({ home_draw: "Home or draw", draw_away: "Draw or away", home_away: "Home or away" }[selection] ?? selection)
+    : market === "DNB" ? `${selection === "home" ? "Home" : "Away"} (draw no bet)`
     : `${selection === "over" ? "Over" : "Under"} ${line ?? ""}`.trim();
 
 export const book = (code: string | null | undefined) =>

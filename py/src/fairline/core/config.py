@@ -197,6 +197,7 @@ class AssistantSettings(BaseModel):
     short_max_legs: int = Field(4, ge=2)
     notes_max_chars: int = Field(20000, ge=100, le=200000)
     files_max_chars: int = Field(60000, ge=0, le=400000)  # all uploaded research files for one gameweek
+    close_draw: float = Field(0.30, gt=0, lt=1)  # a match is 'close' when Pinnacle's draw chance is at least this
     prices: dict[str, AssistantPrice] = Field(default_factory=dict)
 
 
