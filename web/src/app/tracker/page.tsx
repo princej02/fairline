@@ -102,6 +102,11 @@ export default function TrackerPage() {
 /** Whole-bet numbers. For an acca, multiply the legs exactly as /api/tracker/summary does:
  * p = Π p_leg, edge = Π effective_price × p − 1. Null unless every leg has the price. */
 function combined(b: Bet) {
+  if (b.combo) {
+    // a Bet Builder: one estimated chance for the ticket, from a score grid fitted to Pinnacle
+    const k = b.combo;
+    return { ref: k.p_ref, close: k.close_p, refBook: "score grid", edge: k.execution_edge, clv: k.clv, derivedFrom: k.source_line !== null && k.source_line !== 2.5 ? k.source_line : null, clvNote: k.clv_note };
+  }
   const prod = (xs: (number | null)[]) => (xs.some((x) => x === null) ? null : xs.reduce<number>((a, x) => a * (x as number), 1));
   const price = prod(b.legs.map((l) => l.effective_price ?? l.price));
   const ref = prod(b.legs.map((l) => l.ref_fair_prob));
@@ -124,7 +129,7 @@ const signTone = (v: number | null) => (v === null ? "text-muted" : v < 0 ? "tex
 
 function BetRow({ b, cur, onVoid }: { b: Bet; cur: string; onVoid: () => void }) {
   const leg = b.legs[0];
-  const multi = b.legs.length > 1;
+  const multi = b.legs.length > 1 && !b.combo;
   const c = combined(b);
   const tone = b.status === "won" ? "pos" : b.status === "lost" ? "neg" : "muted";
   const meta = [b.strategy, b.source === "manual" ? "manual" : null].filter(Boolean).join(" · ");
@@ -132,13 +137,20 @@ function BetRow({ b, cur, onVoid }: { b: Bet; cur: string; onVoid: () => void })
     <tr className="border-t border-line align-top">
       <td className="num whitespace-nowrap px-2 py-2 text-xs text-muted">{new Date(b.placed_at).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" })}</td>
       <td className="min-w-56 px-2 py-2">
-        {b.legs.map((l) => (
+        {b.combo ? (
+          <div>
+            <Link href={`/events/${leg.event_id}`} className="hover:text-ref">{leg.label}</Link>{" "}
+            <span className="text-muted">· {b.legs.map((l) => selectionLabel(l.market, l.selection, l.line)).join(" + ")}</span>
+          </div>
+        ) : b.legs.map((l) => (
           <div key={l.leg_no}>
             <Link href={`/events/${l.event_id}`} className="hover:text-ref">{l.label}</Link>{" "}
             <span className="text-muted">· {selectionLabel(l.market, l.selection, l.line)}</span>
           </div>
         ))}
         {multi && <Badge tone="accent">{b.legs.length}-leg acca</Badge>}
+        {b.combo && <span title="Chances come from a score grid fitted to Pinnacle's prices: estimates, not market prices. Kept out of the main CLV test."><Badge tone="accent">Bet Builder · estimated</Badge></span>}
+        {b.combo?.experimental && <Badge tone="warn">experimental</Badge>}
         {b.is_test && <Badge tone="warn">test</Badge>}
         {meta && <div className="text-xs text-muted">{meta}</div>}
         {b.notes && <div className="max-w-72 truncate text-xs text-muted" title={b.notes}>{b.notes}</div>}

@@ -13,7 +13,9 @@ export const kickoff = (iso: string) =>
   new Date(iso).toLocaleString("en-GB", { weekday: "short", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" });
 
 export const selectionLabel = (market: string, selection: string, line: number | null) =>
-  market === "1X2" ? { home: "Home", draw: "Draw", away: "Away" }[selection] ?? selection : `${selection === "over" ? "Over" : "Under"} ${line ?? ""}`.trim();
+  market === "1X2" ? { home: "Home", draw: "Draw", away: "Away" }[selection] ?? selection
+    : market === "BTTS" ? (selection === "yes" ? "Both score" : "Not both score")
+    : `${selection === "over" ? "Over" : "Under"} ${line ?? ""}`.trim();
 
 export const book = (code: string | null | undefined) =>
   ({ pinnacle: "Pinnacle", pinnacle_derived: "Pinnacle (derived)", betfair_ex_uk: "Betfair Ex", bet365: "Bet365", skybet: "Sky Bet", williamhill: "William Hill", paddypower: "Paddy Power" })[code ?? ""] ?? code ?? "—";

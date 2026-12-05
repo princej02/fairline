@@ -124,3 +124,21 @@ def test_betfair_commission_applied_to_logged_exchange_bet(client):
     assert leg["effective_price"] == pytest.approx(1 + 6 * (1 - c))
     assert r.json()["status"] == "won"  # 0-0: the draw wins
     assert r.json()["pnl"] == pytest.approx(5 * 6 * (1 - c))  # paid after commission
+
+
+def test_combo_logged_as_one_ticket(client):
+    eid = event_id("Arsenal")
+    body = {"event_id": eid, "family": "result_ou", "result": "draw", "other": "under", "price": 5.5,
+            "bookmaker": "williamhill", "stake": 2, "placed_at": "2024-12-14T13:30:00Z"}  # fmt: skip
+    r = client.post("/api/bets/combo", json=body)
+    assert r.status_code == 201, r.text
+    b = r.json()
+    assert b["strategy"] == "combo" and b["price"] == 5.5 and b["combo"]["family"] == "result_ou"
+    assert [(lg["market"], lg["selection"], lg["price"]) for lg in b["legs"]] == [
+        ("1X2", "draw", None),
+        ("OU", "under", None),
+    ]
+    assert b["combo"]["experimental"] is True  # a draw combo
+    assert b["status"] == "won" and b["pnl"] == pytest.approx(9.0)  # 0-0: draw and under 2.5
+    assert client.post("/api/bets/combo", json=body | {"bookmaker": "betfair_ex_uk"}).status_code == 422
+    assert any(x["id"] == b["id"] and x["combo"] for x in client.get("/api/bets").json())

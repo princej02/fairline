@@ -25,8 +25,8 @@ from fairline.core import db
 from fairline.core.config import Config, get_config
 from fairline.edge import lines
 from fairline.ingest.the_odds_api import extra
+from fairline.tracker import combo, paper
 from fairline.tracker import evidence as ev
-from fairline.tracker import paper
 from fairline.tracker import service as tracker
 
 app = FastAPI(title="Fairline API", version="0.1.0")
@@ -137,6 +137,20 @@ def create_bet(body: S.BetIn, conn: Conn, config: Cfg):
             body.notes,
             body.is_test,
         )
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    tracker.refresh(conn, config)
+    return next(b for b in svc.bets(conn) if b.id == bet_id)
+
+
+@app.post("/api/bets/combo", response_model=S.BetOut, status_code=201)
+def create_combo(body: S.ComboIn, conn: Conn, config: Cfg):
+    """Log a same-match Bet Builder you placed: one ticket, two legs, the price you typed."""
+    try:
+        bet_id = combo.log_combo(
+            conn, config, body.event_id, body.family, body.result, body.other, body.price, body.bookmaker,
+            body.stake, body.placed_at, body.notes, body.is_test,
+        )  # fmt: skip
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     tracker.refresh(conn, config)

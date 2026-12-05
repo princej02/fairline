@@ -70,4 +70,6 @@ def outcome(market: str, selection: str, line: float | None, hg: int, ag: int) -
         return {"home": hg > ag, "draw": hg == ag, "away": hg < ag}[selection]
     if market == "OU":
         return {"over": hg + ag > line, "under": hg + ag < line}[selection]
+    if market == "BTTS":
+        return {"yes": hg > 0 and ag > 0, "no": hg == 0 or ag == 0}[selection]
     raise ValueError(market)
