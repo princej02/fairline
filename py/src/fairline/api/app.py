@@ -23,6 +23,7 @@ from fairline.assistant import view as ai_view
 from fairline.core import db
 from fairline.core.config import Config, get_config
 from fairline.edge import lines
+from fairline.ingest.the_odds_api import extra
 from fairline.tracker import evidence as ev
 from fairline.tracker import paper
 from fairline.tracker import service as tracker
@@ -177,7 +178,8 @@ def tracker_evidence(conn: Conn, config: Cfg):
 
 @app.get("/api/paper", response_model=S.PaperSummary)
 def paper_summary(conn: Conn):
-    return paper.summary(conn)
+    since = extra.measure_since(conn)
+    return paper.summary(conn) | {"checks_since": since, "by_check": extra.report(conn, since) if since else []}
 
 
 @app.get("/api/backtests", response_model=list[S.BacktestListItem])

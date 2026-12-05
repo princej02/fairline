@@ -503,6 +503,14 @@ class PaperPick(BaseModel):
     result: Literal["won", "lost", "void"] | None
 
 
+class CheckKind(BaseModel):
+    kind: str  # window | extra | close
+    checks: int
+    credits: int
+    picks: int  # new paper picks saved from these checks' prices
+    per_credit: float | None
+
+
 class PaperSummary(BaseModel):
     saved: int
     settled: int
@@ -513,3 +521,5 @@ class PaperSummary(BaseModel):
     profit: float
     since: datetime | None
     picks: list[PaperPick]
+    checks_since: datetime | None = None
+    by_check: list[CheckKind] = []

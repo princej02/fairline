@@ -474,6 +474,16 @@ export interface PaperSummary {
   profit: number;
   since: string | null;
   picks: PaperPick[];
+  checks_since: string | null;
+  by_check: CheckKind[];
+}
+
+export interface CheckKind {
+  kind: "window" | "extra" | "close" | string;
+  checks: number;
+  credits: number;
+  picks: number;
+  per_credit: number | null;
 }
 
 export class ApiError extends Error {

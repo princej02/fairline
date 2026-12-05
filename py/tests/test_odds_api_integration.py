@@ -178,6 +178,31 @@ def test_no_closing_price_without_a_poll_near_kickoff(env):
     assert n == 0 and out["no_close_poll"] >= 1
 
 
+def test_extra_check_polls_a_near_miss_once_and_logs_its_rule(env):
+    from fairline.ingest.the_odds_api import extra as X
+
+    conn, api, client = env
+    # the fake prices are about 7% under Pinnacle: lower the bar so they count as near misses
+    cfg = CFG.model_copy(update={"settings": CFG.settings.model_copy(
+        update={"edge": CFG.settings.edge.model_copy(update={"min_ev": -0.10})})})  # fmt: skip
+    api.now = KO_B - timedelta(hours=2, minutes=15)
+    tick(conn, cfg, client, now=api.now)  # the scheduled poll
+    calls = api.odds_calls
+    api.now = KO_B - timedelta(minutes=50)
+    rep = tick(conn, cfg, client, now=api.now)
+    assert [(p.kind, p.status) for p in rep.polls] == [("extra", "ok")] and api.odds_calls == calls + 1
+    stats = conn.execute(
+        "SELECT stats FROM ingestion_run WHERE stats->>'kind' = 'extra' ORDER BY id DESC LIMIT 1"
+    ).fetchone()[0]
+    b_id = conn.execute(
+        "SELECT event_id FROM event_external_id WHERE provider = 'the_odds_api' AND external_id = 'evB'"
+    ).fetchone()[0]
+    assert stats["rule"] == X.rule_fingerprint(cfg) and str(b_id) in stats["why"] and stats["credits"] == 2
+    api.now = KO_B - timedelta(minutes=45)
+    assert tick(conn, cfg, client, now=api.now).polls == []  # once per kickoff
+    assert ledger(conn, api.now).close_7d == ledger(conn, KO_B - timedelta(minutes=55)).close_7d  # not a close
+
+
 def test_budget_blocks_polls(env):
     conn, api, client = env
     t = datetime(2025, 1, 20, 12, tzinfo=UTC)
