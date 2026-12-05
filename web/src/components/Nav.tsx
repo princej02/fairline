@@ -11,6 +11,7 @@ const LINKS = [
   { href: "/acca", label: "Acca builder" },
   { href: "/backtests", label: "Backtests" },
   { href: "/accas", label: "AI accas" },
+  { href: "/review", label: "Review" },
 ];
 
 export function Nav() {

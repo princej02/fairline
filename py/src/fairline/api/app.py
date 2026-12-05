@@ -14,6 +14,7 @@ from typing import Annotated
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException, Query
 
+from fairline import review as monthly
 from fairline.api import schemas as S
 from fairline.api import services as svc
 from fairline.assistant import data as ai_data
@@ -247,6 +248,18 @@ def assistant_remove_file(file_id: int, conn: Conn):
     """Delete an uploaded file. Runs that already read it keep its name and the text they sent."""
     if not ai_files.remove(conn, file_id):
         raise HTTPException(404, "No such file.")
+
+
+@app.get("/api/review/months", response_model=list[str])
+def review_months(conn: Conn):
+    """Months with anything to review, newest first."""
+    return monthly.months(conn, datetime.now(UTC))
+
+
+@app.get("/api/review", response_model=S.Review)
+def review(conn: Conn, config: Cfg, month: Annotated[str, Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]):
+    """One calendar month (UTC): real bets, paper suggestions, AI accas, credits and spend, and the evidence tests."""
+    return monthly.review(conn, config, month, datetime.now(UTC))
 
 
 @app.post("/api/assistant/run", response_model=S.AssistantPage)
