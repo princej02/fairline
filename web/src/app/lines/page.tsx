@@ -4,6 +4,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { LogBetModal, type LogBetDraft } from "@/components/LogBetModal";
+import { AlertToggle, useAlertState, useSuggestionAlerts } from "@/components/SuggestionAlerts";
 import { Badge, Card, ErrorBox, Loading } from "@/components/ui";
 import { api, type LineCombo, type LineMatch, type Lines, type LineSuggestion, type TypedPrice } from "@/lib/api";
 import { book, kickoff, money, odds, pct, selectionLabel, signedPct } from "@/lib/format";
@@ -104,7 +105,11 @@ export default function LinesPage() {
     return () => clearTimeout(t);
   }, [typed]);
   const onTyped: SetTyped = (t) => setTyped((all) => ({ ...all, [typedKey(t)]: t }));
-  const q = useQuery({ queryKey: ["lines", sent], queryFn: () => api.lines(sent), refetchInterval: 60_000, placeholderData: keepPreviousData });
+  const alerts = useAlertState();
+  const q = useQuery({
+    queryKey: ["lines", sent], queryFn: () => api.lines(sent), refetchInterval: 60_000, placeholderData: keepPreviousData,
+    refetchIntervalInBackground: alerts === "on", // keep checking from a background tab so alerts still arrive
+  });
   const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings });
   const [draft, setDraft] = useState<LogBetDraft | null>(null);
   const now = useServerNow(q.data?.now, q.dataUpdatedAt);
@@ -112,6 +117,7 @@ export default function LinesPage() {
   const cur = settings.data?.currency ?? "GBP";
   // a price that turned old or kicked off since the last refresh is dropped at once
   const live = lab?.suggestions.filter((s) => ageMin(s.polled_at, now) < lab.stale_minutes && Date.parse(s.starts_at) > now) ?? [];
+  useSuggestionAlerts(lab && live, now, lab?.fresh_minutes ?? 0);
 
   // a combo is dropped at once if its typed price is edited
   const combos = lab?.combo_picks.filter((c) => ageMin(c.polled_at, now) < lab.stale_minutes && Date.parse(c.starts_at) > now && typed[typedKey(c)]?.price === c.price) ?? [];
@@ -124,6 +130,7 @@ export default function LinesPage() {
           Bookmaker prices that beat the sharp price in the same odds check, and what combos are worth.
           A suggestion is not a guarantee: always check the price is still there.
         </p>
+        <div className="mt-2"><AlertToggle /></div>
       </div>
       {q.isLoading ? <Loading /> : q.isError && !lab ? <ErrorBox error={q.error} /> : lab && (
         <>
