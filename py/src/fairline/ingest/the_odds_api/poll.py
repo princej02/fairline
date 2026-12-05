@@ -132,8 +132,15 @@ class PollResult:
 
 
 def poll_competition(
-    conn: psycopg.Connection, config: Config, client: OddsApiClient, comp_code: str, kind: str, now: datetime
+    conn: psycopg.Connection,
+    config: Config,
+    client: OddsApiClient,
+    comp_code: str,
+    kind: str,
+    now: datetime,
+    note: dict | None = None,
 ) -> PollResult:
+    """note: extra fields for the log row (an extra check's rule fingerprint and trigger)."""
     comp = config.competition(comp_code)
     sport_key = comp.provider_code(PROVIDER)
     books = config.provider_books(PROVIDER)
@@ -209,13 +216,64 @@ def poll_competition(
             "derived_skipped": derived_skipped,
             "unresolved": res.unresolved,
             "warnings": parsed.warnings[:50],
-        }
+        } | (note or {})
         conn.execute(
             "UPDATE ingestion_run SET status = 'ok', finished_at = now(), stats = %s WHERE id = %s",
             (json.dumps(stats), run_id),
         )
     res.status = "ok"
     return res
+
+
+def _extra_checks(
+    conn: psycopg.Connection,
+    config: Config,
+    client: OddsApiClient,
+    rep: TickReport,
+    led: B.Ledger,
+    cost: int,
+    now: datetime,
+    dry_run: bool,
+    polled: set[str],
+) -> None:
+    """P3.1: one more poll near kickoff where the last prices came close (docs/extra-checks-rule.md)."""
+    from fairline.ingest.the_odds_api import extra as X  # edge.lines imports this module
+
+    s = config.settings.odds_api
+    sports = [config.competition(c).provider_code(PROVIDER) for c in s.competitions]
+    needs = [n for n in X.plan(conn, config, now, last_polls(conn, sports)) if n.sport not in polled]
+    if not needs:
+        return
+    used = X.spent(conn, B.month_start(now), now)
+    fp = X.rule_fingerprint(config)
+    for need in needs:
+        why = "; ".join(f"event {ev} value {v:+.1%}" for ev, v in sorted(need.why.items()))
+        if used + cost > s.extra_monthly_credits:
+            rep.polls.append(
+                PollResult(
+                    need.competition,
+                    need.sport,
+                    X.KIND,
+                    "skipped",
+                    f"extra checks: {used}+{cost} > {s.extra_monthly_credits} this month",
+                )
+            )
+            continue
+        d = B.decide("window", cost, led, now, s)
+        if not d.allowed:
+            rep.polls.append(PollResult(need.competition, need.sport, X.KIND, "skipped", d.reason))
+            continue
+        if dry_run:
+            rep.polls.append(PollResult(need.competition, need.sport, X.KIND, "dry-run", why, cost))
+            continue
+        note = {"rule": fp, "why": {str(k): v for k, v in need.why.items()}}
+        r = poll_competition(conn, config, client, need.competition, X.KIND, now, note=note)
+        r.reason = r.reason or why
+        rep.polls.append(r)
+        used += r.credits
+        rep.spent += r.credits
+        rep.remaining = r.remaining if r.remaining is not None else rep.remaining
+        led = B.Ledger(rep.spent, rep.remaining, led.close_7d)
 
 
 # ---------------------------------------------------------------------- fixture sync (free)
@@ -523,6 +581,7 @@ def tick(
         rep.spent += r.credits
         rep.remaining = r.remaining if r.remaining is not None else rep.remaining
         led = B.Ledger(rep.spent, rep.remaining, led.close_7d + (r.credits if r.kind == "close" else 0))
+    _extra_checks(conn, config, client, rep, led, cost, now, dry_run, {p.sport for p in rep.polls if p.status == "ok"})
     if not dry_run:
         rep.closing = finalize_closing(conn, config, now)
     for w in rep.warnings:
