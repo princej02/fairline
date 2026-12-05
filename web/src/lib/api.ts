@@ -163,7 +163,7 @@ export interface BetLeg {
   market: string;
   line: number | null;
   selection: string;
-  price: number;
+  price: number | null; // null for a combo's legs: the ticket has one price
   effective_price: number | null;
   ref_book: string | null;
   ref_fair_prob: number | null;
@@ -190,6 +190,33 @@ export interface Bet {
   notes: string | null;
   is_test: boolean;
   legs: BetLeg[];
+  combo: ComboOut | null;
+}
+
+/** A same-match Bet Builder. Chances come from a score grid fitted to Pinnacle: estimates, not market prices. */
+export interface ComboOut {
+  family: "result_ou" | "result_btts";
+  experimental: boolean | null;
+  p_ref: number | null;
+  execution_edge: number | null;
+  source_line: number | null;
+  close_p: number | null;
+  close_source_line: number | null;
+  clv: number | null;
+  clv_note: string | null;
+}
+
+export interface ComboIn {
+  event_id: number;
+  family: "result_ou" | "result_btts";
+  result: "home" | "draw" | "away";
+  other: "over" | "under" | "yes" | "no";
+  price: number;
+  bookmaker: string;
+  stake: number;
+  placed_at: string;
+  notes: string | null;
+  is_test: boolean;
 }
 
 export interface CI {
@@ -520,6 +547,7 @@ export const api = {
     request<AccaOut>("/api/acca", { method: "POST", body: JSON.stringify({ legs, builder_prices }) }),
   bets: () => request<Bet[]>("/api/bets"),
   createBet: (body: BetIn) => request<Bet>("/api/bets", { method: "POST", body: JSON.stringify(body) }),
+  createCombo: (body: ComboIn) => request<Bet>("/api/bets/combo", { method: "POST", body: JSON.stringify(body) }),
   refreshBets: () => request<{ clv_filled: number; settled: number }>("/api/bets/refresh", { method: "POST" }),
   voidBet: (id: number) => request<Bet>(`/api/bets/${id}/void`, { method: "POST" }),
   trackerSummary: () => request<TrackerSummary>("/api/tracker/summary"),

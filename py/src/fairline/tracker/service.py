@@ -250,7 +250,7 @@ def refresh(conn: psycopg.Connection, config: Config, now: datetime | None = Non
                    l.ref_source_line::float, e.starts_at, l.kickoff_at
             FROM tracked_bet_leg l JOIN tracked_bet b ON b.id = l.bet_id JOIN market m ON m.id = l.market_id
             JOIN event e ON e.id = l.event_id LEFT JOIN football_result r ON r.event_id = e.id
-            WHERE b.status = 'open' OR l.close_fair_prob IS NULL
+            WHERE b.combo_family IS NULL AND (b.status = 'open' OR l.close_fair_prob IS NULL)
             """
         ).fetchall()
         for bet_id, leg_no, ev, market, line, sel, eff, close_p, status, hg, ag, rbook, rts, rsrc, ko, ko0 in legs:
@@ -295,7 +295,10 @@ def refresh(conn: psycopg.Connection, config: Config, now: datetime | None = Non
                 "UPDATE tracked_bet SET status = %s, pnl = %s, settled_at = now() WHERE id = %s", (status, pnl, bet_id)
             )
             n_settled += 1
-    return {"clv_filled": n_clv, "settled": n_settled}
+        from fairline.tracker import combo  # combo builds on this module
+
+        c = combo.refresh(conn, config, now)
+    return {"clv_filled": n_clv + c["clv_filled"], "settled": n_settled + c["settled"]}
 
 
 def summary(conn: psycopg.Connection, n_boot: int = 2000) -> dict:
