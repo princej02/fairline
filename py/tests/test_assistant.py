@@ -422,6 +422,57 @@ def test_tracker_settles_double_chance_and_draw_no_bet():
     assert leg_result("DC", "home_away", None, "finished", t, t, 2, 2, t, w) == "lost"
 
 
+# ---------------------------------------------------------------- leg results and replacements
+
+
+def test_each_leg_gets_its_result_as_soon_as_its_match_ends(conn):
+    poll(conn, POLL)
+    rid = run(conn, Fake(reply(answer())))
+    result(conn, EVENTS[0], 2, 0)  # home win, under 2.5: both first legs win
+    assert R.settle(conn, KO + timedelta(hours=3)) == 0  # nothing settled yet
+    big = picks(conn, rid)["big"]["legs"]
+    assert big[0]["result"] == "won" and all(x["result"] is None for x in big[1:])
+    result(conn, EVENTS[1], 0, 1)  # away win: the big acca's second leg loses
+    assert R.settle(conn, KO + timedelta(hours=3)) == 1
+    big = picks(conn, rid)["big"]["legs"]
+    assert [x["result"] for x in big[:3]] == ["won", "lost", None]
+    assert conn.execute("SELECT result FROM assistant_pick WHERE run_id = %s AND kind = 'big'", (rid,)).fetchone() == (
+        "lost",
+    )
+
+
+def test_a_lost_acca_is_replaced_from_matches_not_started(conn):
+    poll(conn, POLL)
+    run(conn, Fake(reply(answer())))
+    result(conn, EVENTS[0], 0, 3)  # away win and over: both accas lose on their first leg
+    later = KO + timedelta(hours=3)  # the 4 Saturday matches have started; 3 Sunday ones are left
+    R.settle(conn, later)
+    key = gameweek(conn).key
+    assert R.needs_replacing(conn, "ENG1", key) == ("big", "short")
+    short = {"short": {"summary": "Two Sunday games.", "legs": [leg(e, "1X2", "home", 0.55) for e in EVENTS[4:6]]}}
+    f = Fake(reply(short))
+    (rid,) = R.replace_lost(conn, cfg(), later, f)  # 3 matches left: too few for a big acca, enough for a short one
+    sent = f.requests[0]
+    assert sent["output_config"]["format"]["schema"]["required"] == ["short"]
+    assert "only the short acca" in sent["messages"][0]["content"]
+    assert {
+        e for e in (x["event_id"] for x in json.loads(sent["messages"][0]["content"].split("\n")[1])["matches"])
+    } == set(EVENTS[4:])
+    row = conn.execute("SELECT trigger, kinds, status FROM assistant_run WHERE id = %s", (rid,)).fetchone()
+    assert row == ("replacement", ["short"], "ok") and set(picks(conn, rid)) == {"short"}
+    assert R.needs_replacing(conn, "ENG1", key) == ("big",)
+    assert R.replace_lost(conn, cfg(), later, Fake()) == []  # big still cannot be replaced; no call made
+
+
+def test_replacements_are_limited(conn):
+    poll(conn, POLL)
+    run(conn, Fake(reply(answer())))
+    result(conn, EVENTS[0], 0, 3)
+    R.settle(conn, KO + timedelta(hours=3))
+    assert R.replace_lost(conn, cfg(max_replacements=0), KO + timedelta(hours=3), Fake()) == []
+    assert R.replace_lost(conn, cfg(enabled=False), KO + timedelta(hours=3), Fake()) == []
+
+
 # ---------------------------------------------------------------- page and API
 
 

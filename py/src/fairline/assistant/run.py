@@ -68,12 +68,19 @@ ACCA = {
     "required": ["summary", "legs"],
     "additionalProperties": False,
 }
-SCHEMA = {
-    "type": "object",
-    "properties": {"big": ACCA, "short": ACCA},
-    "required": ["big", "short"],
-    "additionalProperties": False,
-}
+KINDS = ("big", "short")
+
+
+def schema(kinds: tuple[str, ...] = KINDS) -> dict:
+    return {
+        "type": "object",
+        "properties": {k: ACCA for k in kinds},
+        "required": list(kinds),
+        "additionalProperties": False,
+    }
+
+
+SCHEMA = schema()
 FLAG_GAP = 0.10  # a leg the AI rates this far above Pinnacle is flagged
 
 
@@ -127,6 +134,8 @@ def problems(answer: dict, options: list[D.Leg], config: Config) -> list[str]:
     known = {lg.key for lg in options}
     out = []
     for kind, lo, hi in (("big", a.big_min_legs, config.settings.edge.acca_max_legs), ("short", 2, a.short_max_legs)):
+        if kind not in answer:
+            continue
         legs = answer[kind]["legs"]
         if not lo <= len(legs) <= hi:
             out.append(f"{kind} has {len(legs)} legs; it needs {lo} to {hi}")
@@ -144,7 +153,7 @@ def problems(answer: dict, options: list[D.Leg], config: Config) -> list[str]:
 def picks(answer: dict, options: list[D.Leg]) -> list[dict]:
     by = {lg.key: lg for lg in options}
     out = []
-    for kind in ("big", "short"):
+    for kind in [k for k in KINDS if k in answer]:
         chosen, legs = [], []
         for x in answer[kind]["legs"]:
             lg = by[(x["event_id"], x["market"], x["selection"])]
@@ -205,10 +214,17 @@ def _finish(conn, run_id: int, status: str, problem: str | None, cost: float, ma
 
 
 def run(
-    conn: psycopg.Connection, config: Config, gw: D.Gameweek, now: datetime, trigger: str = "manual", client=None
+    conn: psycopg.Connection,
+    config: Config,
+    gw: D.Gameweek,
+    now: datetime,
+    trigger: str = "manual",
+    client=None,
+    kinds: tuple[str, ...] = KINDS,
 ) -> int:
     """Run the AI for one gameweek and store the result. Returns the run id; a failed run is stored too.
-    Raises Unavailable, storing nothing, when the AI is off or the cap would be passed before any call."""
+    Raises Unavailable, storing nothing, when the AI is off or the cap would be passed before any call.
+    `kinds`: which accas to ask for (a replacement asks only for the ones that lost)."""
     import anthropic
 
     why = M.reason(conn, config)
@@ -220,10 +236,10 @@ def run(
     row = conn.execute(
         """
         INSERT INTO assistant_run (competition, gameweek, first_kickoff, ran_at, trigger, status, model, notes_used,
-          files_used)
-        VALUES (%s, %s, %s, %s, %s, 'running', %s, %s, %s) ON CONFLICT DO NOTHING RETURNING id
+          files_used, kinds)
+        VALUES (%s, %s, %s, %s, %s, 'running', %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING id
         """,
-        (gw.competition, gw.key, gw.first_kickoff, now, trigger, a.model, notes, Jsonb(files_used)),
+        (gw.competition, gw.key, gw.first_kickoff, now, trigger, a.model, notes, Jsonb(files_used), list(kinds)),
     ).fetchone()
     conn.commit()
     if row is None:
@@ -231,11 +247,15 @@ def run(
     run_id = row[0]
 
     options = D.legs(conn, config, gw, now)
-    if len({lg.event_id for lg in options}) < a.big_min_legs:
+    need = a.big_min_legs if "big" in kinds else 2
+    if len({lg.event_id for lg in options}) < need:
         return _finish(conn, run_id, "failed", f"Only {len({lg.event_id for lg in options})} matches have prices, "
-                       f"fewer than the {a.big_min_legs} the big acca needs.", 0.0, [])  # fmt: skip
+                       f"fewer than the {need} the {'big' if 'big' in kinds else 'short'} acca needs.", 0.0, [])  # fmt: skip
     teams = [t for m in gw.matches for t in (m.home_id, m.away_id)]
     content = prompt(gw, options, D.form(conn, teams, now), notes, now, a.close_draw)
+    if tuple(kinds) != KINDS:
+        content += (f"\n\nThis time suggest only the {' and '.join(kinds)} acca: the earlier one lost. Every match "
+                    "in the list has not started yet.")  # fmt: skip
     messages: list[dict] = [{"role": "user", "content": content}]
     system = SYSTEM.format(
         big_min=a.big_min_legs, big_max=config.settings.edge.acca_max_legs, short_max=a.short_max_legs
@@ -245,7 +265,7 @@ def run(
     for attempt in range(2):
         request = {
             "model": a.model, "max_tokens": a.max_tokens, "system": system, "messages": messages,
-            "thinking": {"type": "adaptive"}, "output_config": {"effort": "medium", "format": {"type": "json_schema", "schema": SCHEMA}},
+            "thinking": {"type": "adaptive"}, "output_config": {"effort": "medium", "format": {"type": "json_schema", "schema": schema(tuple(kinds))}},
         }  # fmt: skip
         worst = M.worst_cost(request, p)
         try:
@@ -308,37 +328,51 @@ def due(conn: psycopg.Connection, config: Config, now: datetime, client=None) ->
     return done
 
 
+def leg_results(conn: psycopg.Connection, legs: list[dict], now: datetime, void_after_hours: float) -> list[str | None]:
+    """won | lost | void for each leg, or None while its match is undecided. A leg is void if its match is
+    cancelled or not played within void_after_hours of its kickoff, and draw no bet is void on a draw."""
+    ids = [x["event_id"] for x in legs]
+    state = {
+        r[0]: r[1:]
+        for r in conn.execute(
+            """
+            SELECT e.id, e.status, e.starts_at, r.home_goals, r.away_goals
+            FROM event e LEFT JOIN football_result r ON r.event_id = e.id WHERE e.id = ANY(%s)
+            """,
+            (ids,),
+        )
+    }
+    out: list[str | None] = []
+    for x in legs:
+        status, _, hg, ag = state.get(x["event_id"], ("void", None, None, None))
+        kickoff = datetime.fromisoformat(x["kickoff"])
+        if hg is not None and status == "finished":
+            out.append("void" if is_void(x["market"], hg, ag) else
+                       "won" if outcome(x["market"], x["selection"], x["line"], hg, ag) else "lost")  # fmt: skip
+        elif status == "void" or (
+            status in ("postponed", "scheduled") and now > kickoff + timedelta(hours=void_after_hours)
+        ):
+            out.append("void")
+        else:
+            out.append(None)
+    return out
+
+
 def settle(conn: psycopg.Connection, now: datetime, void_after_hours: float = 48) -> int:
-    """Score suggested accas once their matches are decided. A leg is void if its match is cancelled or
-    not played within void_after_hours of its kickoff; void legs drop out of the price."""
-    rows = conn.execute("SELECT id, legs, bookmaker FROM assistant_pick WHERE result IS NULL").fetchall()
+    """Score suggested accas as their matches are decided. Each leg's result is stored on the leg as soon as
+    it is known (shown green or red), and the acca is settled once one leg loses or every leg is decided.
+    Void legs drop out of the price. Returns how many accas were settled."""
+    rows = conn.execute(  # open accas, and settled ones from before leg results were stored
+        "SELECT id, legs, bookmaker, result FROM assistant_pick WHERE result IS NULL OR NOT (legs -> 0 ? 'result')"
+    ).fetchall()
     n = 0
-    for pick_id, legs, book in rows:
-        ids = [x["event_id"] for x in legs]
-        state = {
-            r[0]: r[1:]
-            for r in conn.execute(
-                """
-                SELECT e.id, e.status, e.starts_at, r.home_goals, r.away_goals
-                FROM event e LEFT JOIN football_result r ON r.event_id = e.id WHERE e.id = ANY(%s)
-                """,
-                (ids,),
-            )
-        }
-        results = []
-        for x in legs:
-            status, starts, hg, ag = state.get(x["event_id"], ("void", None, None, None))
-            kickoff = datetime.fromisoformat(x["kickoff"])
-            if hg is not None and status == "finished" and is_void(x["market"], hg, ag):
-                results.append("void")  # draw no bet on a draw
-            elif hg is not None and status == "finished":
-                results.append("won" if outcome(x["market"], x["selection"], x["line"], hg, ag) else "lost")
-            elif status == "void" or (
-                status in ("postponed", "scheduled") and now > kickoff + timedelta(hours=void_after_hours)
-            ):
-                results.append("void")
-            else:
-                results.append(None)
+    for pick_id, legs, book, done in rows:
+        results = leg_results(conn, legs, now, void_after_hours)
+        marked = [x | {"result": r} for x, r in zip(legs, results, strict=True)]
+        if marked != legs:
+            conn.execute("UPDATE assistant_pick SET legs = %s WHERE id = %s", (Jsonb(marked), pick_id))
+        if done is not None:
+            continue
         if "lost" in results:
             result = "lost"
         elif None in results:
@@ -358,3 +392,48 @@ def settle(conn: psycopg.Connection, now: datetime, void_after_hours: float = 48
         n += 1
     conn.commit()
     return n
+
+
+def needs_replacing(conn: psycopg.Connection, competition: str, key: str) -> tuple[str, ...]:
+    """Kinds whose latest suggestion for this gameweek has lost (and has not been replaced yet)."""
+    out = []
+    for kind in KINDS:
+        r = conn.execute(
+            """
+            SELECT p.result FROM assistant_pick p JOIN assistant_run r ON r.id = p.run_id
+            WHERE r.competition = %s AND r.gameweek = %s AND p.kind = %s ORDER BY r.ran_at DESC, r.id DESC LIMIT 1
+            """,
+            (competition, key, kind),
+        ).fetchone()
+        if r and r[0] == "lost":
+            out.append(kind)
+    return tuple(out)
+
+
+def replace_lost(conn: psycopg.Connection, config: Config, now: datetime, client=None) -> list[int]:
+    """When an acca has lost and its gameweek still has matches to play, ask the AI for a new one from the
+    matches not started yet. At most `max_replacements` per gameweek, only kinds with enough priced matches
+    left (6+ for big, 2+ for short), and never past the spending cap."""
+    if M.reason(conn, config):
+        return []
+    a = config.settings.assistant
+    done = []
+    for gw in D.gameweeks(conn, config, now, days=2):
+        lost = needs_replacing(conn, gw.competition, gw.key)
+        if not lost:
+            continue
+        used = conn.execute(
+            "SELECT count(*) FROM assistant_run WHERE competition = %s AND gameweek = %s AND trigger = 'replacement'",
+            (gw.competition, gw.key),
+        ).fetchone()[0]
+        if used >= a.max_replacements:
+            continue
+        left = len({lg.event_id for lg in D.legs(conn, config, gw, now)})
+        kinds = tuple(k for k in lost if left >= (a.big_min_legs if k == "big" else 2))
+        if not kinds:
+            continue  # too few matches left to replace it: checked before any run is stored
+        try:
+            done.append(run(conn, config, gw, now, "replacement", client, kinds))
+        except M.Unavailable:
+            continue
+    return done

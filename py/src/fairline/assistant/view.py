@@ -28,13 +28,13 @@ def status(conn: psycopg.Connection, config: Config, now: datetime) -> dict:
 def _runs(conn, competition: str, key: str) -> list[dict]:
     runs = conn.execute(
         """
-        SELECT id, ran_at, trigger, status, problem, cost_usd::float, files_used FROM assistant_run
-        WHERE competition = %s AND gameweek = %s ORDER BY ran_at DESC, id DESC LIMIT 5
+        SELECT id, ran_at, trigger, status, problem, cost_usd::float, files_used, kinds FROM assistant_run
+        WHERE competition = %s AND gameweek = %s ORDER BY ran_at DESC, id DESC LIMIT 12
         """,
         (competition, key),
     ).fetchall()
     out = []
-    for i, ran_at, trigger, st, problem, cost, files_used in runs:
+    for i, ran_at, trigger, st, problem, cost, files_used, kinds in runs:
         picks = conn.execute(
             """
             SELECT kind, summary, bookmaker, price, ai_chance, sharp_chance, legs, result, settled_price
@@ -44,7 +44,7 @@ def _runs(conn, competition: str, key: str) -> list[dict]:
         ).fetchall()
         out.append({
             "id": i, "ran_at": ran_at, "trigger": trigger, "status": st, "problem": problem, "cost_usd": cost,
-            "files_used": [f["name"] for f in files_used],
+            "files_used": [f["name"] for f in files_used], "kinds": kinds,
             "picks": [
                 dict(zip(("kind", "summary", "bookmaker", "price", "ai_chance", "sharp_chance", "legs", "result",
                           "settled_price"), p, strict=True))
