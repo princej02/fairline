@@ -13,6 +13,7 @@ import psycopg
 import pytest
 
 from fairline.assistant import data as D
+from fairline.assistant import files as F
 from fairline.assistant import run as R
 from fairline.assistant import spend as M
 from fairline.assistant import view as V
@@ -82,7 +83,15 @@ def conn():
 def clean(conn, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-not-a-key")
     conn.rollback()
-    for t in ("assistant_pick", "assistant_run", "assistant_note", "study_call", "odds_snapshot", "football_result"):
+    for t in (
+        "assistant_pick",
+        "assistant_run",
+        "assistant_note",
+        "assistant_file",
+        "study_call",
+        "odds_snapshot",
+        "football_result",
+    ):
         conn.execute(f"DELETE FROM {t}" + (" WHERE event_id >= 900000" if t == "football_result" else ""))
     conn.execute("DELETE FROM ingestion_run WHERE source = 'the_odds_api'")
     conn.execute("UPDATE event SET status = 'scheduled' WHERE id >= 900000")
@@ -374,3 +383,49 @@ def test_worst_cost_is_above_any_real_cost():
     p = get_config().settings.assistant.prices["claude-opus-5-5"]
     req = {"max_tokens": 1000, "messages": [{"role": "user", "content": "é" * 100}]}
     assert M.worst_cost(req, p) >= (200 * 4 + 1000 * 20) / 1e6
+
+
+# ---------------------------------------------------------------- research files
+
+
+def test_files_are_sent_after_the_notes_and_recorded_on_the_run(conn):
+    poll(conn, POLL)
+    key = gameweek(conn).key
+    R.save_note(conn, cfg(), "ENG1", key, "Typed note.", RUN)
+    F.add(conn, cfg(), "ENG1", key, "xg-week20.md", "# xG\nArsenal 2.1 xG", RUN - timedelta(hours=3))
+    F.add(conn, cfg(), "ENG1", key, "injuries.txt", "Saka doubtful", RUN - timedelta(hours=1))
+    F.add(conn, cfg(), "ESP1", key, "other-league.md", "Not this league", RUN)
+    f = Fake(reply(answer()))
+    rid = run(conn, f)
+    sent = f.requests[0]["messages"][0]["content"]
+    assert sent.index("Typed note.") < sent.index("## File: xg-week20.md") < sent.index("## File: injuries.txt")
+    assert "Not this league" not in sent
+    used, notes = conn.execute("SELECT files_used, notes_used FROM assistant_run WHERE id = %s", (rid,)).fetchone()
+    assert [u["name"] for u in used] == ["xg-week20.md", "injuries.txt"] and "Saka doubtful" in notes
+    # deleting a file later keeps what the run read
+    assert F.remove(conn, used[0]["id"]) is True and F.remove(conn, used[0]["id"]) is False
+    page = V.page(conn, cfg(), RUN)
+    gw = next(g for g in page["gameweeks"] if g["gameweek"] == key and g["competition"] == "ENG1")
+    assert gw["runs"][0]["files_used"] == ["xg-week20.md", "injuries.txt"]
+    assert [x["name"] for x in gw["files"]] == ["injuries.txt"]
+    assert [x["name"] for x in page["files"]] == ["other-league.md", "injuries.txt"]  # history, newest first
+    from fairline.api import schemas as S
+
+    assert S.AssistantPage.model_validate(page)
+
+
+def test_files_are_checked_and_limited(conn):
+    key = gameweek(conn).key
+    with pytest.raises(ValueError, match="only .md"):
+        F.add(conn, cfg(), "ENG1", key, "notes.pdf", "x", RUN)
+    with pytest.raises(ValueError, match="empty"):
+        F.add(conn, cfg(), "ENG1", key, "blank.md", "  \n ", RUN)
+    with pytest.raises(ValueError, match="unknown league"):
+        F.add(conn, cfg(), "XXX9", key, "a.md", "x", RUN)
+    small = cfg(files_max_chars=100)
+    F.add(conn, small, "ENG1", key, "a.md", "a" * 60, RUN)
+    with pytest.raises(ValueError, match="40 more"):
+        F.add(conn, small, "ENG1", key, "b.md", "b" * 41, RUN)
+    assert F.add(conn, small, "ENG1", key, "../../c.md", "c" * 40, RUN)
+    assert {x["name"] for x in F.listing(conn, "ENG1", key)} == {"a.md", ".._.._c.md"}  # no paths kept
+    assert F.body(conn, F.listing(conn, "ENG1", key)[0]["id"]) == "c" * 40

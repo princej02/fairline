@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { LogBetModal, type LogBetDraft } from "@/components/LogBetModal";
+import { FileHistory, GameweekFiles } from "@/components/ResearchFiles";
 import { Badge, Card, ErrorBox, Loading } from "@/components/ui";
 import { api, type AssistantGameweek, type AssistantPick, type AssistantRun } from "@/lib/api";
 import { book, kickoff, money, odds, pct, selectionLabel, signedPct } from "@/lib/format";
@@ -86,6 +87,7 @@ function RunView({ r, now, onLog }: { r: AssistantRun; now: number; onLog: (d: L
     <div className="space-y-3">
       <p className="text-xs text-muted">
         {r.trigger === "schedule" ? "Automatic run" : "Run by you"} at {kickoff(r.ran_at)} · cost {usd(r.cost_usd)}
+        {r.files_used.length > 0 && ` · read ${r.files_used.join(", ")}`}
       </p>
       {r.status === "failed" && <p className="text-sm text-warn">No suggestions: {r.problem}</p>}
       {r.status === "running" && <p className="text-sm text-muted">Still running…</p>}
@@ -94,7 +96,7 @@ function RunView({ r, now, onLog }: { r: AssistantRun; now: number; onLog: (d: L
   );
 }
 
-function GameweekCard({ g, now, canRun, maxChars, onLog }: { g: AssistantGameweek; now: number; canRun: boolean; maxChars: number; onLog: (d: LogBetDraft) => void }) {
+function GameweekCard({ g, now, canRun, maxChars, filesMaxChars, onLog }: { g: AssistantGameweek; now: number; canRun: boolean; maxChars: number; filesMaxChars: number; onLog: (d: LogBetDraft) => void }) {
   const qc = useQueryClient();
   const [notes, setNotes] = useState(g.notes);
   const [older, setOlder] = useState(false);
@@ -123,6 +125,7 @@ function GameweekCard({ g, now, canRun, maxChars, onLog }: { g: AssistantGamewee
           <span className="text-xs text-muted">{notes.length.toLocaleString()} / {maxChars.toLocaleString()} characters{g.notes_updated_at && ` · saved ${kickoff(g.notes_updated_at)}`}</span>
         </div>
         {save.isError && <ErrorBox error={save.error} />}
+        <GameweekFiles competition={g.competition} gameweek={g.gameweek} files={g.files} maxChars={filesMaxChars} />
         {run.isError && <div className="mt-2"><ErrorBox error={run.error} /></div>}
       </div>
       <div className="mt-4">
@@ -177,10 +180,16 @@ export default function AccasPage() {
             </p>
             <p className="num mt-1 text-sm text-muted">Spent this month: {usd(d.status.spent_usd)} of {usd(d.status.cap_usd)}</p>
             <p className="mt-2 text-xs text-muted">
-              Each run sends your notes for that gameweek, its odds and each team&apos;s recent results to Anthropic, which bills you.
+              Each run sends your notes and research files for that gameweek, its odds and each team&apos;s recent results to Anthropic, which bills you.
               Legs can only be match result or over/under 2.5 goals: the markets we have prices for.
             </p>
           </Card>
+          {d.files.length > 0 && (
+            <Card title="Research files">
+              <FileHistory files={d.files} />
+              <p className="mt-2 text-xs text-muted">Every file you have uploaded, by league and gameweek. Each run lists the files it read.</p>
+            </Card>
+          )}
           {d.record.length > 0 && (
             <Card title="Record so far">
               <ul className="space-y-1 text-sm">
@@ -195,7 +204,7 @@ export default function AccasPage() {
             </Card>
           )}
           {d.gameweeks.length === 0 ? <p className="text-sm text-muted">No gameweeks in the next few days.</p> : d.gameweeks.map((g) => (
-            <GameweekCard key={`${g.competition}${g.gameweek}`} g={g} now={now} canRun={d.status.available} maxChars={d.notes_max_chars} onLog={setDraft} />
+            <GameweekCard key={`${g.competition}${g.gameweek}`} g={g} now={now} canRun={d.status.available} maxChars={d.notes_max_chars} filesMaxChars={d.files_max_chars} onLog={setDraft} />
           ))}
         </>
       )}

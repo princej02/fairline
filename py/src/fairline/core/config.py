@@ -196,6 +196,7 @@ class AssistantSettings(BaseModel):
     big_min_legs: int = Field(6, ge=2)
     short_max_legs: int = Field(4, ge=2)
     notes_max_chars: int = Field(20000, ge=100, le=200000)
+    files_max_chars: int = Field(60000, ge=0, le=400000)  # all uploaded research files for one gameweek
     prices: dict[str, AssistantPrice] = Field(default_factory=dict)
 
 

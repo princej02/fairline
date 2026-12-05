@@ -152,6 +152,7 @@ hours_before = 2.0              # runs this long before each gameweek's first ki
 big_min_legs = 6                # the big acca: at least this many legs, at most edge.acca_max_legs
 short_max_legs = 4              # the short acca: 2 to this many legs
 notes_max_chars = 20000         # your research notes per gameweek
+files_max_chars = 60000         # uploaded .md/.txt research files per gameweek, all together (about 15k tokens)
 
 [assistant.prices]              # dollars per million tokens, checked 2026-12-03. Update if Anthropic's change
 "claude-opus-5-5" = { input = 4.0, output = 20.0 }
