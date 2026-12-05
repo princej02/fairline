@@ -582,6 +582,26 @@ export const api = {
     request<AssistantPage>("/api/assistant/run", { method: "POST", body: JSON.stringify({ competition, gameweek }) }),
   trackerEvidence: () => request<EvidenceTest[]>("/api/tracker/evidence"),
   paper: () => request<PaperSummary>("/api/paper"),
+  reviewMonths: () => request<string[]>("/api/review/months"),
+  review: (month: string) => request<Review>(`/api/review?month=${month}`),
   backtests: () => request<BacktestListItem[]>("/api/backtests"),
   backtest: (id: number) => request<Backtest>(`/api/backtests/${id}`),
 };
+
+// ---------------------------------------------------------------- P3.4 monthly review
+
+export interface ReviewStrategy {
+  strategy: string; bets: number; open: number; won: number; lost: number; void: number; settled: number;
+  staked: number; pnl: number; roi: number | null; with_clv: number; avg_clv: number | null; beat_close: number | null;
+  estimated: boolean; // Bet Builders: CLV from a score grid, not a market price
+}
+export interface ReviewAiKind { kind: string; suggested: number; settled: number; won: number; ai_expected: number; sharp_expected: number; profit: number }
+export interface ReviewTest { strategy: string; kind: string; e: number; peak: number; bets: number; slates: number; verdict: string }
+export interface Review {
+  month: string; start: string; end: string; complete: boolean; elapsed: number;
+  bets: { by_strategy: ReviewStrategy[]; words: string[] };
+  paper: { saved: number; settled: number; won: number; avg_clv: number | null; with_clv: number; beat_close: number | null; profit: number; words: string[] };
+  ai: { runs: number; failed: number; cost_usd: number; by_kind: ReviewAiKind[]; words: string[] };
+  costs: { odds_used: number; odds_budget: number; by_kind: { kind: string; checks: number; credits: number }[]; extra_budget: number; ai_spent_usd: number; ai_cap_usd: number };
+  evidence: { tests: ReviewTest[]; threshold: number; words: string[] };
+}

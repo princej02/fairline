@@ -591,3 +591,101 @@ class PaperSummary(BaseModel):
     picks: list[PaperPick]
     checks_since: datetime | None = None
     by_check: list[CheckKind] = []
+
+
+# ---------------------------------------------------------------- P3.4 monthly review
+
+
+class ReviewStrategy(BaseModel):
+    strategy: str
+    bets: int
+    open: int
+    won: int
+    lost: int
+    void: int
+    settled: int
+    staked: float
+    pnl: float
+    roi: float | None
+    with_clv: int
+    avg_clv: float | None
+    beat_close: float | None
+    estimated: bool  # Bet Builders: CLV from a score grid, not a market price
+
+
+class ReviewBets(BaseModel):
+    by_strategy: list[ReviewStrategy]
+    words: list[str]
+
+
+class ReviewPaper(BaseModel):
+    saved: int
+    settled: int
+    won: int
+    avg_clv: float | None
+    with_clv: int
+    beat_close: float | None
+    profit: float
+    words: list[str]
+
+
+class ReviewAiKind(BaseModel):
+    kind: str
+    suggested: int
+    settled: int
+    won: int
+    ai_expected: float
+    sharp_expected: float
+    profit: float
+
+
+class ReviewAi(BaseModel):
+    runs: int
+    failed: int
+    cost_usd: float
+    by_kind: list[ReviewAiKind]
+    words: list[str]
+
+
+class ReviewCreditKind(BaseModel):
+    kind: str
+    checks: int
+    credits: int
+
+
+class ReviewCosts(BaseModel):
+    odds_used: int
+    odds_budget: int
+    by_kind: list[ReviewCreditKind]
+    extra_budget: int
+    ai_spent_usd: float
+    ai_cap_usd: float
+
+
+class ReviewTest(BaseModel):
+    strategy: str
+    kind: str
+    e: float
+    peak: float
+    bets: int
+    slates: int
+    verdict: str
+
+
+class ReviewEvidence(BaseModel):
+    tests: list[ReviewTest]
+    threshold: float
+    words: list[str]
+
+
+class Review(BaseModel):
+    month: str
+    start: datetime
+    end: datetime
+    complete: bool
+    elapsed: float  # share of the month gone
+    bets: ReviewBets
+    paper: ReviewPaper
+    ai: ReviewAi
+    costs: ReviewCosts
+    evidence: ReviewEvidence
