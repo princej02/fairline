@@ -18,21 +18,30 @@ from psycopg.types.json import Jsonb
 from fairline.assistant import data as D
 from fairline.assistant import files as F
 from fairline.assistant import spend as M
-from fairline.backtest.data import outcome
+from fairline.backtest.data import is_void, outcome
 from fairline.core.config import Config
 
 SYSTEM = """You suggest football accumulators for one person who bets small stakes on long accas. You
 explain; they decide and choose the stake.
 
-You get one gameweek: the legs that can be bet (match result or over/under 2.5 goals), each with
-Pinnacle's fair chance (the sharpest market) and the best bookmaker price, each team's recent results,
-and the person's own research notes (xG, injuries, team news). You have no web access.
+You get one gameweek: the legs that can be bet, each with a chance from Pinnacle (the sharpest market),
+each team's recent results, and the person's own research notes (xG, injuries, team news). You have no
+web access. Markets (the "market" code):
+- 1X2: match result (home, draw, away). OU2.5: over/under 2.5 goals. These have bookmaker prices.
+- DC: double chance (home_draw, draw_away, home_away). DNB: draw no bet (home, away; a draw is void).
+  Exact chances from Pinnacle's match odds.
+- BTTS: both teams to score (yes, no). OU1.5, OU3.5: over/under 1.5 and 3.5 goals. Chances are estimates
+  from a score grid fitted to Pinnacle.
+Legs with "bookmaker_price": null have no price from us: the person checks their bookmaker. Use them when
+they suit the acca, but prefer priced legs when the choice is close.
+Each match shows Pinnacle's draw chance. A match marked "close_match" is one where the draw is likely
+enough to matter: there, consider the draw, a double chance or draw no bet, not only home or away.
 
 Pick two accas:
 - big: {big_min} to {big_max} legs. Aim for a good return for a small stake.
 - short: 2 to {short_max} legs, the ones you think most likely to all win.
 Rules:
-- Only legs from the list, using their exact event_id, market and selection. At most one leg per match.
+- Only legs from the list, using their exact event_id, market code and selection. At most one leg per match.
 - For every leg give your own chance that it wins, as a decimal between 0 and 1, and a reason of one or
   two short sentences. Base it on the notes and the data. Say which part of the notes you used; the notes
   may include several files, each under a "## File:" heading, so name the file when you use one.
@@ -45,8 +54,8 @@ LEG = {
     "type": "object",
     "properties": {
         "event_id": {"type": "integer"},
-        "market": {"type": "string", "enum": ["1X2", "OU"]},
-        "selection": {"type": "string", "enum": ["home", "draw", "away", "over", "under"]},
+        "market": {"type": "string", "enum": list(D.CODES)},
+        "selection": {"type": "string", "enum": sorted({x for xs in D.SELECTIONS.values() for x in xs})},
         "chance": {"type": "number"},
         "reason": {"type": "string"},
     },
@@ -72,20 +81,36 @@ def _when(t: datetime) -> str:
     return t.strftime("%a %d %b %H:%M UTC")
 
 
-def prompt(gw: D.Gameweek, options: list[D.Leg], form: dict[int, list[str]], notes: str, now: datetime) -> str:
+def close_matches(options: list[D.Leg], threshold: float) -> dict[int, dict[str, float]]:
+    """event -> Pinnacle's home/draw/away chances, for matches whose draw chance is at least `threshold`."""
+    return {ev: p for ev, p in D.match_odds(options).items() if p["draw"] >= threshold}
+
+
+def prompt(
+    gw: D.Gameweek,
+    options: list[D.Leg],
+    form: dict[int, list[str]],
+    notes: str,
+    now: datetime,
+    close_draw: float = 0.30,
+) -> str:
     teams = {m.event_id: m for m in gw.matches}
+    odds1x2 = D.match_odds(options)
     games: dict[int, dict] = {}
     for lg in options:
         m = teams[lg.event_id]
+        draw = odds1x2.get(lg.event_id, {}).get("draw")
         g = games.setdefault(lg.event_id, {
             "event_id": lg.event_id, "match": lg.label, "kickoff": _when(lg.kickoff),
             "odds_checked": _when(lg.odds_checked), "odds_age": lg.age,
+            "draw_chance": None if draw is None else round(draw, 3), "close_match": draw is not None and draw >= close_draw,
             "home_recent": form.get(m.home_id, []), "away_recent": form.get(m.away_id, []), "legs": [],
         })  # fmt: skip
         book, best = lg.best
         g["legs"].append({
-            "market": lg.market, "selection": lg.selection, "pinnacle_chance": round(lg.sharp_chance, 3),
-            "best_price": best, "at": book,
+            "market": lg.code, "selection": lg.selection, "chance": round(lg.sharp_chance, 3),
+            "chance_from": "score grid estimate" if lg.source == "score_grid" else "Pinnacle",
+            "bookmaker_price": best, "at": book, "fair_odds": round(lg.fair_odds, 2),
         })  # fmt: skip
     body = {
         "now": _when(now), "competition": gw.competition, "gameweek": gw.key,
@@ -130,6 +155,7 @@ def picks(answer: dict, options: list[D.Leg]) -> list[dict]:
                 "line": lg.line, "selection": lg.selection, "ai_chance": x["chance"], "sharp_chance": lg.sharp_chance,
                 "reason": x["reason"], "best_price": best, "best_book": book, "prices": lg.prices,
                 "odds_checked": lg.odds_checked.isoformat(), "flagged": x["chance"] - lg.sharp_chance > FLAG_GAP,
+                "chance_source": lg.source, "fair_odds": lg.fair_odds,
             })  # fmt: skip
         book, price = D.best_book(chosen)
         out.append({
@@ -209,7 +235,8 @@ def run(
         return _finish(conn, run_id, "failed", f"Only {len({lg.event_id for lg in options})} matches have prices, "
                        f"fewer than the {a.big_min_legs} the big acca needs.", 0.0, [])  # fmt: skip
     teams = [t for m in gw.matches for t in (m.home_id, m.away_id)]
-    messages: list[dict] = [{"role": "user", "content": prompt(gw, options, D.form(conn, teams, now), notes, now)}]
+    content = prompt(gw, options, D.form(conn, teams, now), notes, now, a.close_draw)
+    messages: list[dict] = [{"role": "user", "content": content}]
     system = SYSTEM.format(
         big_min=a.big_min_legs, big_max=config.settings.edge.acca_max_legs, short_max=a.short_max_legs
     )
@@ -302,7 +329,9 @@ def settle(conn: psycopg.Connection, now: datetime, void_after_hours: float = 48
         for x in legs:
             status, starts, hg, ag = state.get(x["event_id"], ("void", None, None, None))
             kickoff = datetime.fromisoformat(x["kickoff"])
-            if hg is not None and status == "finished":
+            if hg is not None and status == "finished" and is_void(x["market"], hg, ag):
+                results.append("void")  # draw no bet on a draw
+            elif hg is not None and status == "finished":
                 results.append("won" if outcome(x["market"], x["selection"], x["line"], hg, ag) else "lost")
             elif status == "void" or (
                 status in ("postponed", "scheduled") and now > kickoff + timedelta(hours=void_after_hours)
@@ -317,7 +346,11 @@ def settle(conn: psycopg.Connection, now: datetime, void_after_hours: float = 48
         else:
             result = "void" if all(r == "void" for r in results) else "won"
         kept = [x for x, r in zip(legs, results, strict=True) if r != "void"]
-        price = math.prod(x["prices"][book] for x in kept) if book and kept else None
+        price = (
+            math.prod(x["prices"][book] for x in kept)
+            if book and kept and all(book in x["prices"] for x in kept)
+            else None
+        )
         conn.execute(
             "UPDATE assistant_pick SET result = %s, settled_price = %s, settled_at = %s WHERE id = %s",
             (result, price, now, pick_id),

@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+import numpy as np
 import psycopg
 
 from fairline.core.config import Config
@@ -33,6 +34,14 @@ OTHER_LEG = {"result_ou": ("OU", TESTED_LINE), "result_btts": ("BTTS", None)}
 
 
 @dataclass(frozen=True)
+class Grid:
+    matrix: np.ndarray  # home goals x away goals
+    ts: datetime
+    source_line: float
+    derived: bool
+
+
+@dataclass(frozen=True)
 class GridRef:
     p: float  # the combo's chance
     ts: datetime
@@ -40,18 +49,15 @@ class GridRef:
     derived: bool  # the 2.5 price was derived from another line
 
 
-def grid_ref(
+def grid_at(
     conn: psycopg.Connection,
     config: Config,
     event_id: int,
-    family: str,
-    result: str,
-    other: str,
     at: datetime,
     closing: bool,
     like: GridRef | None = None,
-) -> GridRef | str:
-    """The combo's chance from Pinnacle's prices at `at` (or at the close), or why there is none."""
+) -> Grid | str:
+    """The score grid fitted to Pinnacle's prices at `at` (or at the close), or why there is none."""
     pair = config_for(config)
     if pair is None:
         return "no sharp book configured"
@@ -97,10 +103,28 @@ def grid_ref(
         return f"no score grid: {e}"
     if grid.max_gap > config.settings.line_lab.combo_max_gap:
         return "the score grid does not match Pinnacle closely enough"
-    p = next((c.p for c in C.combos(grid.matrix) if (c.family, c.result, c.other) == (family, result, other)), None)
+    return Grid(grid.matrix, max(r1.ts, ou.ts), line, ou.derived)
+
+
+def grid_ref(
+    conn: psycopg.Connection,
+    config: Config,
+    event_id: int,
+    family: str,
+    result: str,
+    other: str,
+    at: datetime,
+    closing: bool,
+    like: GridRef | None = None,
+) -> GridRef | str:
+    """The combo's chance from Pinnacle's prices at `at` (or at the close), or why there is none."""
+    g = grid_at(conn, config, event_id, at, closing, like)
+    if isinstance(g, str):
+        return g
+    p = next((c.p for c in C.combos(g.matrix) if (c.family, c.result, c.other) == (family, result, other)), None)
     if p is None:
         return "unknown combo"
-    return GridRef(p, max(r1.ts, ou.ts), line, ou.derived)
+    return GridRef(p, g.ts, g.source_line, g.derived)
 
 
 def experimental(result: str, source_line: float) -> bool:

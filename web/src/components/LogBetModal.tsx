@@ -9,7 +9,7 @@ import { Badge } from "./ui";
 export interface LogBetDraft {
   event_id: number;
   label: string;
-  market: "1X2" | "OU";
+  market: "1X2" | "OU" | "DC" | "DNB" | "BTTS";
   line: number | null;
   selection: string;
   bookmaker: string;
@@ -20,7 +20,7 @@ export interface LogBetDraft {
   strategy: string | null;
   suggested_stake_pct: number | null;
   /** An acca: every leg, each with the price you took. The top-level leg fields describe the first. */
-  legs?: { event_id: number; label: string; market: "1X2" | "OU"; line: number | null; selection: string; price: number }[];
+  legs?: { event_id: number; label: string; market: "1X2" | "OU" | "DC" | "DNB" | "BTTS"; line: number | null; selection: string; price: number }[];
   /** A same-match Bet Builder: one ticket at one price. `price` is the Bet Builder price. */
   combo?: { family: ComboIn["family"]; result: ComboIn["result"]; other: ComboIn["other"]; label: string };
 }
@@ -33,14 +33,14 @@ const toLocalInput = (iso: string) => {
 
 export function LogBetModal({ draft, books, currency, onClose }: { draft: LogBetDraft; books: string[]; currency: string; onClose: () => void }) {
   const qc = useQueryClient();
-  const [bookmaker, setBookmaker] = useState(draft.bookmaker);
+  const [bookmaker, setBookmaker] = useState(draft.bookmaker || books[0]);
   const [price, setPrice] = useState(String(draft.price));
   const [stake, setStake] = useState(draft.stake ? String(draft.stake) : "");
   const [placedAt, setPlacedAt] = useState(toLocalInput(draft.placed_at));
   const [notes, setNotes] = useState("");
   const [isTest, setIsTest] = useState(false);
   const [saved, setSaved] = useState<Bet | null>(null);
-  const [legPrices, setLegPrices] = useState((draft.legs ?? []).map((l) => String(l.price)));
+  const [legPrices, setLegPrices] = useState((draft.legs ?? []).map((l) => (l.price > 1 ? String(l.price) : ""))); // blank: you type the price
   const acca = Boolean(draft.legs && draft.legs.length > 1);
   const combined = legPrices.reduce((p, x) => p * Number(x), 1);
 
@@ -135,7 +135,7 @@ export function LogBetModal({ draft, books, currency, onClose }: { draft: LogBet
                 {draft.legs!.map((l, i) => (
                   <label key={l.event_id} className="flex items-center justify-between gap-2">
                     <span className="truncate text-xs">{l.label} · {selectionLabel(l.market, l.selection, l.line)}</span>
-                    <input value={legPrices[i]} onChange={(e) => setLegPrices(legPrices.map((x, j) => (j === i ? e.target.value : x)))} inputMode="decimal" aria-label={`Odds for ${l.label}`} className="num w-20 rounded border border-line bg-panel-2 px-2 py-1" />
+                    <input value={legPrices[i]} onChange={(e) => setLegPrices(legPrices.map((x, j) => (j === i ? e.target.value : x)))} inputMode="decimal" aria-label={`Odds for ${l.label}`} placeholder="price" className="num w-20 rounded border border-line bg-panel-2 px-2 py-1" />
                   </label>
                 ))}
                 <div className="text-xs text-muted">Combined odds <span className="num">{odds(combined)}</span></div>

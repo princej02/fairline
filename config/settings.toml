@@ -153,6 +153,7 @@ big_min_legs = 6                # the big acca: at least this many legs, at most
 short_max_legs = 4              # the short acca: 2 to this many legs
 notes_max_chars = 20000         # your research notes per gameweek
 files_max_chars = 60000         # uploaded .md/.txt research files per gameweek, all together (about 15k tokens)
+close_draw = 0.30               # flag a match as close (consider the draw or double chance) at this draw chance
 
 [assistant.prices]              # dollars per million tokens, checked 2026-12-03. Update if Anthropic's change
 "claude-opus-5-5" = { input = 4.0, output = 20.0 }

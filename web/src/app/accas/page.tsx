@@ -29,18 +29,20 @@ const ret = (chance: number, price: number | null) => (price === null ? null : c
 function draftFor(p: AssistantPick): LogBetDraft {
   const legs = p.legs.map((l) => ({
     event_id: l.event_id, label: l.match, market: l.market, line: l.line, selection: l.selection,
-    price: p.bookmaker ? l.prices[p.bookmaker] : l.best_price,
+    price: (p.bookmaker ? l.prices[p.bookmaker] : l.best_price) ?? 0, // 0: you type the price you got
   }));
   const first = p.legs[0];
   return {
     event_id: first.event_id, label: first.match, market: first.market, line: first.line, selection: first.selection,
-    bookmaker: p.bookmaker ?? first.best_book, price: p.price ?? 0, stake: 0, placed_at: new Date().toISOString(),
+    bookmaker: p.bookmaker ?? first.best_book ?? "", price: p.price ?? 0, stake: 0, placed_at: new Date().toISOString(),
     p_model: null, strategy: `ai_${p.kind}_acca`, suggested_stake_pct: null, legs,
   };
 }
 
 function Acca({ p, now, onLog }: { p: AssistantPick; now: number; onLog: (d: LogBetDraft) => void }) {
   const old = p.legs.some((l) => isOld(l.odds_checked, now));
+  const unpriced = p.legs.filter((l) => l.best_price === null).length;
+  const fair = 1 / p.sharp_chance;
   const started = now > 0 && p.legs.some((l) => Date.parse(l.kickoff) <= now);
   return (
     <div className="rounded-lg border border-line p-3">
@@ -51,7 +53,20 @@ function Acca({ p, now, onLog }: { p: AssistantPick; now: number; onLog: (d: Log
       </div>
       <p className="mt-1 text-sm text-muted">{p.summary}</p>
       <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-        <div><div className="text-xs text-muted">Odds</div><div className="num text-lg font-semibold">{odds(p.price)}</div><div className="text-xs text-muted">{p.bookmaker ? book(p.bookmaker) : "no one bookmaker has every leg"}</div></div>
+        <div>
+          <div className="text-xs text-muted">Odds</div>
+          {unpriced > 0 ? (
+            <>
+              <div className="num text-lg font-semibold">fair {odds(fair)}</div>
+              <div className="text-xs text-muted">{unpriced} leg{unpriced > 1 ? "s" : ""} to price at your bookmaker. Worth it only above {odds(fair)}.</div>
+            </>
+          ) : (
+            <>
+              <div className="num text-lg font-semibold">{odds(p.price)}</div>
+              <div className="text-xs text-muted">{p.bookmaker ? book(p.bookmaker) : "no one bookmaker has every leg"}</div>
+            </>
+          )}
+        </div>
         <div><div className="text-xs text-muted">AI chance</div><div className="num text-lg">{pct(p.ai_chance)}</div><div className={`num text-xs ${(ret(p.ai_chance, p.price) ?? 0) >= 0 ? "text-pos" : "text-neg"}`}>{signedPct(ret(p.ai_chance, p.price))} return</div></div>
         <div><div className="text-xs text-muted">Pinnacle chance</div><div className="num text-lg text-ref">{pct(p.sharp_chance)}</div><div className={`num text-xs ${(ret(p.sharp_chance, p.price) ?? 0) >= 0 ? "text-pos" : "text-neg"}`}>{signedPct(ret(p.sharp_chance, p.price))} return</div></div>
         <div className="flex items-end justify-end">
@@ -69,8 +84,10 @@ function Acca({ p, now, onLog }: { p: AssistantPick; now: number; onLog: (d: Log
               <tr key={l.event_id} className="border-t border-line align-top">
                 <td className="px-2 py-1.5"><Link href={`/events/${l.event_id}`} className="hover:text-ref">{l.match}</Link><div className="text-xs text-muted">{kickoff(l.kickoff)}</div></td>
                 <td className="whitespace-nowrap px-2 py-1.5">{selectionLabel(l.market, l.selection, l.line)}</td>
-                <td className="num px-2 py-1.5">{odds(p.bookmaker ? l.prices[p.bookmaker] : l.best_price)}</td>
-                <td className="num px-2 py-1.5 text-ref">{pct(l.sharp_chance)}</td>
+                <td className="num px-2 py-1.5">
+                  {l.best_price === null ? <span title="We have no bookmaker price for this market: check yours"><span className="text-muted">check</span><div className="text-xs text-muted">fair {odds(l.fair_odds)}</div></span> : odds(p.bookmaker ? l.prices[p.bookmaker] : l.best_price)}
+                </td>
+                <td className="num px-2 py-1.5 text-ref">{pct(l.sharp_chance)}{l.chance_source === "score_grid" && <div className="text-xs text-muted" title="From a score grid fitted to Pinnacle's prices, not a quoted market">estimate</div>}</td>
                 <td className="num whitespace-nowrap px-2 py-1.5">{pct(l.ai_chance)} {l.flagged && <Badge tone="warn" title="The AI rates this well above Pinnacle">much higher</Badge>}</td>
                 <td className="min-w-[16rem] px-2 py-1.5 text-xs text-muted">{l.reason}</td>
               </tr>
@@ -125,6 +142,19 @@ function GameweekCard({ g, now, canRun, maxChars, filesMaxChars, onLog }: { g: A
           <span className="text-xs text-muted">{notes.length.toLocaleString()} / {maxChars.toLocaleString()} characters{g.notes_updated_at && ` · saved ${kickoff(g.notes_updated_at)}`}</span>
         </div>
         {save.isError && <ErrorBox error={save.error} />}
+        {g.close_matches.length > 0 && (
+          <div className="mt-3 rounded border border-line p-3 text-sm">
+            <div className="text-xs text-muted">Close matches: the draw is likely enough to consider it, or a double chance. Pinnacle&apos;s chances:</div>
+            <ul className="mt-1 space-y-0.5">
+              {g.close_matches.map((m) => (
+                <li key={m.event_id} className="num">
+                  <Link href={`/events/${m.event_id}`} className="hover:text-ref">{m.match}</Link>{" "}
+                  <span className="text-muted">{kickoff(m.kickoff)} · home {pct(m.home)} · </span><b>draw {pct(m.draw)}</b><span className="text-muted"> · away {pct(m.away)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <GameweekFiles competition={g.competition} gameweek={g.gameweek} files={g.files} maxChars={filesMaxChars} />
         {run.isError && <div className="mt-2"><ErrorBox error={run.error} /></div>}
       </div>
@@ -181,7 +211,9 @@ export default function AccasPage() {
             <p className="num mt-1 text-sm text-muted">Spent this month: {usd(d.status.spent_usd)} of {usd(d.status.cap_usd)}</p>
             <p className="mt-2 text-xs text-muted">
               Each run sends your notes and research files for that gameweek, its odds and each team&apos;s recent results to Anthropic, which bills you.
-              Legs can only be match result or over/under 2.5 goals: the markets we have prices for.
+              Legs can be match result and over/under 2.5 (with bookmaker prices), or double chance, draw no bet, both teams to
+              score and over/under 1.5 or 3.5, which you price at your bookmaker (fair odds are shown). Goals markets other than 2.5
+              are estimates from a score grid. Player markets are left out: there is no data to give them an honest chance.
             </p>
           </Card>
           {d.files.length > 0 && (

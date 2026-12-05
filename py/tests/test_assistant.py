@@ -147,7 +147,7 @@ def answer(big=6, short=3, big_acca=None, short_acca=None):
     return {
         "big": big_acca or {"summary": "Six favourites.", "legs": [leg(e, chance=0.62) for e in EVENTS[:big]]},
         "short": short_acca
-        or {"summary": "Three short ones.", "legs": [leg(e, "OU", "under", 0.5) for e in EVENTS[:short]]},
+        or {"summary": "Three short ones.", "legs": [leg(e, "OU2.5", "under", 0.5) for e in EVENTS[:short]]},
     }
 
 
@@ -202,8 +202,9 @@ def test_legs_have_sharp_chances_and_no_exchange_prices(conn):
     home = next(lg for lg in legs if lg.key == (EVENTS[0], "1X2", "home"))
     assert home.prices == {"williamhill": 1.95, "skybet": 1.9}
     assert home.sharp_chance == pytest.approx(0.49, abs=0.02) and home.age == "ageing"  # checked 15 minutes ago
-    assert {lg.market for lg in legs} == {"1X2", "OU"} and all(lg.line in (None, 2.5) for lg in legs)
-    over = next(lg for lg in legs if lg.key == (EVENTS[0], "OU", "over"))
+    priced = [lg for lg in legs if lg.prices]
+    assert {lg.market for lg in priced} == {"1X2", "OU"} and all(lg.line in (None, 2.5) for lg in priced)
+    over = next(lg for lg in legs if lg.key == (EVENTS[0], "OU2.5", "over"))
     assert D.best_book([home, over]) == ("williamhill", pytest.approx(1.95 * 1.9))  # skybet has no O/U
 
 
@@ -361,6 +362,64 @@ def test_one_losing_leg_loses_the_acca(conn):
     result(conn, EVENTS[0], 0, 3)  # away win and over 2.5: both accas have a losing leg
     R.settle(conn, KO + timedelta(hours=3))
     assert {r[0] for r in conn.execute("SELECT result FROM assistant_pick")} == {"lost"}
+
+
+# ---------------------------------------------------------------- more markets and close matches
+
+
+def test_more_markets_have_exact_or_estimated_chances_and_no_prices(conn):
+    poll(conn, POLL)
+    legs = {lg.key: lg for lg in D.legs(conn, get_config(), gameweek(conn), RUN)}
+    ev = EVENTS[0]
+    h, d, a = (legs[(ev, "1X2", s)].sharp_chance for s in ("home", "draw", "away"))
+    assert legs[(ev, "DC", "home_draw")].sharp_chance == pytest.approx(h + d)
+    assert legs[(ev, "DC", "home_away")].sharp_chance == pytest.approx(h + a)
+    assert legs[(ev, "DNB", "home")].sharp_chance == pytest.approx(h / (h + a))
+    yes, no = legs[(ev, "BTTS", "yes")], legs[(ev, "BTTS", "no")]
+    assert yes.sharp_chance + no.sharp_chance == pytest.approx(1) and yes.source == "score_grid"
+    over = [legs[(ev, f"OU{x}", "over")].sharp_chance for x in ("1.5", "2.5", "3.5")]
+    assert over[0] > over[1] > over[2] and over[1] == pytest.approx(legs[(ev, "OU2.5", "over")].sharp_chance)
+    assert legs[(ev, "DC", "home_draw")].prices == {} and legs[(ev, "DC", "home_draw")].best == (None, None)
+    assert legs[(ev, "DC", "home_draw")].source == "pinnacle"
+
+
+def test_close_matches_are_marked_for_the_ai(conn):
+    poll(conn, POLL)
+    gw = gameweek(conn)
+    options = D.legs(conn, get_config(), gw, RUN)
+    draw = D.match_odds(options)[EVENTS[0]]["draw"]  # about 0.27 in this data
+    body = json.loads(R.prompt(gw, options, {}, "", RUN, close_draw=draw - 0.01).split("\n")[1])
+    m = next(x for x in body["matches"] if x["event_id"] == EVENTS[0])
+    assert m["close_match"] is True and m["draw_chance"] == pytest.approx(draw, abs=0.001)
+    assert R.close_matches(options, draw + 0.01) == {}
+    dc = next(x for x in m["legs"] if x["market"] == "DC" and x["selection"] == "home_draw")
+    assert dc["bookmaker_price"] is None and dc["fair_odds"] > 1 and dc["chance_from"] == "Pinnacle"
+
+
+def test_an_acca_with_legs_you_price_settles_with_void_draw_no_bet(conn):
+    poll(conn, POLL)
+    short = {"summary": "A double chance and a draw no bet.",
+             "legs": [leg(EVENTS[0], "DC", "home_draw", 0.8), leg(EVENTS[1], "DNB", "away", 0.4)]}  # fmt: skip
+    f = Fake(reply(answer(short_acca=short)))
+    rid = run(conn, f)
+    p = picks(conn, rid)["short"]
+    assert p["bookmaker"] is None and p["price"] is None  # you check the price
+    assert p["legs"][0]["fair_odds"] == pytest.approx(1 / p["legs"][0]["sharp_chance"])
+    for ev in EVENTS[:2]:
+        result(conn, ev, 1, 1)  # a draw: double chance home_draw wins, draw no bet is void
+    R.settle(conn, KO + timedelta(hours=3))
+    assert conn.execute("SELECT result, settled_price FROM assistant_pick WHERE run_id = %s AND kind = 'short'",
+                        (rid,)).fetchone() == ("won", None)  # fmt: skip
+
+
+def test_tracker_settles_double_chance_and_draw_no_bet():
+    from fairline.tracker.service import leg_result
+
+    t, w = KO, timedelta(hours=48)
+    assert leg_result("DNB", "home", None, "finished", t, t, 1, 1, t, w) == "void"
+    assert leg_result("DNB", "away", None, "finished", t, t, 0, 2, t, w) == "won"
+    assert leg_result("DC", "draw_away", None, "finished", t, t, 0, 1, t, w) == "won"
+    assert leg_result("DC", "home_away", None, "finished", t, t, 2, 2, t, w) == "lost"
 
 
 # ---------------------------------------------------------------- page and API

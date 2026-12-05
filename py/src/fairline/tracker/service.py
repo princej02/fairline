@@ -20,7 +20,7 @@ import numpy as np
 import psycopg
 
 from fairline.backtest import metrics as M
-from fairline.backtest.data import outcome
+from fairline.backtest.data import is_void, outcome
 from fairline.core.config import Config
 from fairline.edge.devig import IncompleteMarket, Quote, Snapshot, exchange_effective_odds, reference_fair
 from fairline.tracker.evidence import rules_fingerprint
@@ -226,6 +226,8 @@ def leg_result(
     if status == "postponed":
         return "void" if now > placed_ko + void_after else None
     if home_goals is not None:
+        if is_void(market, home_goals, away_goals):
+            return "void"
         return "won" if outcome(market, selection, line, home_goals, away_goals) else "lost"
     return None
 

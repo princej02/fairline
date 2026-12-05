@@ -172,7 +172,7 @@ class AccaOut(BaseModel):
 
 class BetLegIn(BaseModel):
     event_id: int
-    market: Literal["1X2", "OU"]
+    market: Literal["1X2", "OU", "DC", "DNB", "BTTS"]
     selection: str
     price: float = Field(gt=1)
     line: float | None = None
@@ -421,17 +421,19 @@ class AssistantLeg(BaseModel):
     event_id: int
     match: str
     kickoff: datetime
-    market: Literal["1X2", "OU"]
+    market: Literal["1X2", "OU", "DC", "DNB", "BTTS"]
     line: float | None
     selection: str
     ai_chance: float
     sharp_chance: float
     reason: str
-    best_price: float
-    best_book: str
+    best_price: float | None  # None: no bookmaker price from us, the person checks it
+    best_book: str | None
     prices: dict[str, float]
     odds_checked: datetime
     flagged: bool
+    chance_source: Literal["pinnacle", "score_grid"] = "pinnacle"
+    fair_odds: float | None = None
 
 
 class AssistantPick(BaseModel):
@@ -483,6 +485,7 @@ class AssistantGameweek(BaseModel):
     notes: str
     notes_updated_at: datetime | None
     files: list[AssistantFile] = []
+    close_matches: list[AssistantCloseMatch] = []
     runs: list[AssistantRun]
     singles: list[AssistantSingle]
 
@@ -504,6 +507,18 @@ class AssistantPage(BaseModel):
     notes_max_chars: int
     files_max_chars: int
     files: list[AssistantFile]  # every upload, newest first: the history
+    close_draw: float
+
+
+class AssistantCloseMatch(BaseModel):
+    """A match where Pinnacle's draw chance is at least close_draw."""
+
+    event_id: int
+    match: str
+    kickoff: datetime
+    home: float
+    draw: float
+    away: float
 
 
 class AssistantFile(BaseModel):
