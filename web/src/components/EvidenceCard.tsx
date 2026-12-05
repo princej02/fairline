@@ -47,7 +47,7 @@ export function EvidenceCard() {
         <div className="space-y-5">
           {[...groups].map(([key, tests]) => (
             <div key={key} className="space-y-2">
-              <div className="text-sm">{tests[0].strategy} <span className="text-xs text-muted">rules {tests[0].rules}</span></div>
+              <div className="text-sm">{tests[0].strategy === "paper" ? "Paper suggestions (Line Lab, not bet)" : tests[0].strategy} <span className="text-xs text-muted">rules {tests[0].rules}</span></div>
               <div className="grid gap-6 md:grid-cols-2">{tests.map((t) => <Score key={t.kind} t={t} />)}</div>
             </div>
           ))}

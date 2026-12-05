@@ -218,7 +218,10 @@ def load(conn: psycopg.Connection, config: Config, now: datetime) -> list[EvBet]
 
 def evidence(conn: psycopg.Connection, config: Config, now: datetime | None = None) -> list[Test]:
     now = now or datetime.now(UTC)
+    from fairline.tracker import paper
+
     groups: dict[tuple[str, str], list[EvBet]] = defaultdict(list)
-    for b in load(conn, config, now):
+    has_paper = conn.execute("SELECT to_regclass('public.paper_pick') IS NOT NULL").fetchone()[0]
+    for b in load(conn, config, now) + (paper.bets(conn, config, now) if has_paper else []):
         groups[b.key].append(b)
     return [run_test(k, kind, bets, now) for k, bets in sorted(groups.items()) for kind in ("clv", "profit")]

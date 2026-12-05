@@ -24,6 +24,7 @@ from fairline.core import db
 from fairline.core.config import Config, get_config
 from fairline.edge import lines
 from fairline.tracker import evidence as ev
+from fairline.tracker import paper
 from fairline.tracker import service as tracker
 
 app = FastAPI(title="Fairline API", version="0.1.0")
@@ -172,6 +173,11 @@ def tracker_evidence(conn: Conn, config: Cfg):
         )
         for t in ev.evidence(conn, config)
     ]
+
+
+@app.get("/api/paper", response_model=S.PaperSummary)
+def paper_summary(conn: Conn):
+    return paper.summary(conn)
 
 
 @app.get("/api/backtests", response_model=list[S.BacktestListItem])

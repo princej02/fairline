@@ -21,6 +21,7 @@ from fairline.core.config import get_config
 from fairline.ingest.football_data_co_uk.pipeline import ingest_season
 from fairline.ingest.football_data_co_uk.source import Download
 from fairline.ingest.the_odds_api.poll import quoted_keys
+from tests.dbreset import reset
 
 URL = os.environ.get("FAIRLINE_TEST_DATABASE_URL")
 pytestmark = [pytest.mark.integration, pytest.mark.skipif(not URL, reason="FAIRLINE_TEST_DATABASE_URL not set")]
@@ -46,10 +47,7 @@ def cfg(**kw):
 
 @pytest.fixture(scope="module")
 def conn():
-    with psycopg.connect(URL, autocommit=True) as c:
-        c.execute("DROP SCHEMA public CASCADE")
-        c.execute("DROP EXTENSION IF EXISTS timescaledb CASCADE")
-        c.execute("CREATE SCHEMA public")
+    reset(URL)
     c = psycopg.connect(URL)
     db.migrate(c)
     db.sync_reference(c, get_config())

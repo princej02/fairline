@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { EvidenceCard } from "@/components/EvidenceCard";
+import { PaperCard } from "@/components/PaperCard";
 import { Badge, Card, ErrorBox, Loading, Stat } from "@/components/ui";
 import { api, type Bet, type CI } from "@/lib/api";
 import { book, money, odds, pct, selectionLabel, signedPct } from "@/lib/format";
@@ -22,6 +23,7 @@ export default function TrackerPage() {
     qc.invalidateQueries({ queryKey: ["bets"] });
     qc.invalidateQueries({ queryKey: ["tracker-summary"] });
     qc.invalidateQueries({ queryKey: ["tracker-evidence"] });
+    qc.invalidateQueries({ queryKey: ["paper"] });
   };
   const refresh = useMutation({ mutationFn: api.refreshBets, onSuccess: invalidate });
   const voidBet = useMutation({ mutationFn: api.voidBet, onSuccess: invalidate });
@@ -62,6 +64,8 @@ export default function TrackerPage() {
       </p>
 
       <EvidenceCard />
+
+      <PaperCard />
 
       {s && Object.keys(s.clv_by_book).length > 0 && (
         <Card title="CLV by bookmaker">

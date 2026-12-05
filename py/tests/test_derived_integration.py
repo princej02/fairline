@@ -16,6 +16,7 @@ from fairline.ingest.football_data_co_uk.source import Download
 from fairline.ingest.the_odds_api.client import OddsApiClient
 from fairline.ingest.the_odds_api.poll import finalize_closing, tick
 from fairline.tracker import service as T
+from tests.dbreset import reset
 
 URL = os.environ.get("FAIRLINE_TEST_DATABASE_URL")
 pytestmark = [pytest.mark.integration, pytest.mark.skipif(not URL, reason="FAIRLINE_TEST_DATABASE_URL not set")]
@@ -68,10 +69,7 @@ class Csv:
 
 @pytest.fixture(scope="module")
 def env(tmp_path_factory):
-    with psycopg.connect(URL, autocommit=True) as c:
-        c.execute("DROP SCHEMA public CASCADE")
-        c.execute("DROP EXTENSION IF EXISTS timescaledb CASCADE")
-        c.execute("CREATE SCHEMA public")
+    reset(URL)
     conn = psycopg.connect(URL)
     db.migrate(conn)
     db.sync_reference(conn, CFG)

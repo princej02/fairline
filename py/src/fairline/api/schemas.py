@@ -483,3 +483,33 @@ class AssistantNotesIn(BaseModel):
 class AssistantRunIn(BaseModel):
     competition: str
     gameweek: str
+
+
+class PaperPick(BaseModel):
+    id: int
+    saved_at: datetime
+    event_id: int
+    match: str
+    kickoff: datetime
+    market: Literal["1X2", "OU"]
+    line: float | None
+    selection: str
+    bookmaker: str
+    price: float
+    sharp_chance: float
+    value: float
+    clv: float | None
+    clv_note: str | None
+    result: Literal["won", "lost", "void"] | None
+
+
+class PaperSummary(BaseModel):
+    saved: int
+    settled: int
+    won: int
+    avg_clv: float | None
+    with_clv: int
+    beat_close: float | None
+    profit: float
+    since: datetime | None
+    picks: list[PaperPick]

@@ -262,6 +262,36 @@ def assistant_5m(context: ScheduleEvaluationContext):
     return RunRequest(run_key=f"assistant:{context.scheduled_execution_time:%Y%m%d%H%M}")
 
 
+# ---------------------------------------------------------------- paper suggestions (P3.0)
+from fairline.tracker import paper as _paper  # noqa: E402
+
+
+@op
+def paper_tick(context: OpExecutionContext) -> dict:
+    """Save new Line Lab suggestions as paper picks, and score finished ones. Free: no odds credits."""
+    from datetime import UTC, datetime
+
+    cfg = get_config()
+    with db.connect() as conn:
+        now = datetime.now(UTC)
+        saved = _paper.capture(conn, cfg, now)
+        scored = _paper.score(conn, cfg, now)
+    if saved:
+        context.log.info(f"paper picks saved: {saved}")
+    return {"saved": saved} | scored
+
+
+@job
+def paper_job():
+    paper_tick()
+
+
+@schedule(job=paper_job, cron_schedule="*/5 * * * *", execution_timezone="UTC",
+          default_status=DefaultScheduleStatus.RUNNING)  # fmt: skip
+def paper_5m(context: ScheduleEvaluationContext):
+    return RunRequest(run_key=f"paper:{context.scheduled_execution_time:%Y%m%d%H%M}")
+
+
 defs = Definitions(
     assets=[fdcuk_season, dixon_coles_walkforward],
     jobs=[
@@ -272,6 +302,7 @@ defs = Definitions(
         fdo_window_job,
         tracker_refresh_job,
         assistant_job,
+        paper_job,
     ],
     schedules=[
         fdcuk_current_season_daily,
@@ -280,6 +311,7 @@ defs = Definitions(
         fdo_season_daily,
         fdo_window_15m,
         assistant_5m,
+        paper_5m,
     ],
     sensors=[tracker_after_fdcuk],
 )
