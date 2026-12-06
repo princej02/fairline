@@ -193,6 +193,14 @@ const leg = (r: BoardRow) => ({
   bookmaker: r.bookmaker, label: r.label,
 });
 
+function priceAge(oddsTs: string, decisionTs: string) {
+  const m = Math.max(0, (Date.parse(decisionTs) - Date.parse(oddsTs)) / 60_000);
+  if (m < 1) return "checked at pricing";
+  const h = Math.floor(m / 60);
+  const text = h >= 48 ? `${Math.floor(h / 24)} days` : h ? `${h} h ${Math.floor(m % 60)} min` : `${Math.floor(m)} min`;
+  return `checked ${text} before`;
+}
+
 function Row({ r, currency, onLog, onAcca, inSlip }: { r: BoardRow; currency: string; onLog: () => void; onAcca: () => void; inSlip: boolean }) {
   const disagree = r.flags.includes("model_disagrees_with_market");
   const eff = [r.home_effective_matches, r.away_effective_matches].filter((x): x is number => x !== null);
@@ -204,7 +212,10 @@ function Row({ r, currency, onLog, onAcca, inSlip }: { r: BoardRow; currency: st
         <div className="text-xs text-muted">{r.competition} · {kickoff(r.starts_at)}</div>
       </td>
       <td className="px-3 py-2">{selectionLabel(r.market, r.selection, r.line)}</td>
-      <td className="px-3 py-2">{book(r.bookmaker)}</td>
+      <td className="px-3 py-2">
+        {book(r.bookmaker)}
+        <div className="text-xs text-muted" title="When this book's price was checked, counted back from the board's pricing time">{priceAge(r.odds_ts, r.decision_ts)}</div>
+      </td>
       <td className="num px-3 py-2 text-right">
         {odds(r.price)}
         {r.effective_price !== r.price && <div className="text-xs text-muted" title="after exchange commission">{odds(r.effective_price)} net</div>}

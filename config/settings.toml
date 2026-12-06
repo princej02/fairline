@@ -10,6 +10,7 @@ devig_method = "power"         # multiplicative | additive | power | shin
 # Sharp "true price" references, in priority order. Pinnacle is primary;
 # Betfair Exchange is the fallback where Pinnacle is missing.
 reference_books = ["pinnacle", "betfair_ex_uk"]
+max_quote_gap_minutes = 30      # skip a bettable price this much older than the reference price
 # Books you can actually bet with (Pinnacle is reference-only: it doesn't take UK customers).
 bettable_books = ["bet365", "skybet", "williamhill", "paddypower", "betfair_ex_uk"]
 # Applied to Betfair prices whenever Betfair is where you would bet (EV, Kelly):
