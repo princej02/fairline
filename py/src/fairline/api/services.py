@@ -203,6 +203,11 @@ def board(
                 p.p_conservative = br["prob_conservative"]
     exchanges = {b.code for b in config.bookmakers.values() if b.kind == "exchange"}
     cands, skipped = evaluate(events, probs, quotes, s, exchanges)
+    if n := skipped.get("older_than_reference"):
+        notes.append(
+            f"{n} bookmaker {'price' if n == 1 else 'prices'} left out: checked over "
+            f"{s.max_quote_gap_minutes:g} minutes before the Pinnacle price, so not comparable"
+        )
 
     strat = _STRATS[strategy]
     picks = select(cands, s, prob_of=lambda c: strat.prob_of(c, float("nan")), keep=strat.keep)

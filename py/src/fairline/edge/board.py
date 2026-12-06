@@ -12,6 +12,9 @@ For each (match, market) at its decision time:
    - ev_vs_ref = p_ref * price - 1: what the sharp market says about that price
    - ev_conservative = p_conservative * price - 1, using the posterior quantile (when bands exist)
    - Kelly from p_model; stakes are then capped per bet, match and slate (kelly.size)
+   A bettable price more than `max_quote_gap_minutes` older than the reference snapshot is
+   skipped and counted: a book that stopped quoting a line keeps its last price, and comparing
+   it with a newer sharp price shows value that was never there at the same moment.
 4. The board keeps the best price per selection with ev_model >= min_ev and raw price <=
    max_odds. By default it keeps one selection per match (the highest EV), since markets on
    the same match are correlated.
@@ -163,7 +166,7 @@ def evaluate(
         for k, v in sk.items():
             skipped[k] += v
 
-        ref_book, ref_p, ref_cons, ref_flags = None, None, None, []
+        ref_book, ref_p, ref_cons, ref_ts, ref_flags = None, None, None, None, []
         for parent in s.reference_books:
             # a reference and its derived twin (pinnacle / pinnacle_derived) are one source: use the
             # fresher snapshot; on a tie the quoted one wins
@@ -178,6 +181,7 @@ def evaluate(
                 skipped[f"ref_{fp.status}"] += 1
                 continue
             ref_book, ref_p, ref_cons = book, fp.probs, (fp.probs if is_derived else conservative(snap))
+            ref_ts = snap.ts
             if is_derived:
                 ref_flags.append("ref_derived")
             break
@@ -187,6 +191,9 @@ def evaluate(
         for book in s.bettable_books:
             snap = snaps.get(book)
             if snap is None:
+                continue
+            if ref_ts is not None and (ref_ts - snap.ts).total_seconds() > s.max_quote_gap_minutes * 60:
+                skipped["older_than_reference"] += 1
                 continue
             for sel, price in snap.prices.items():
                 mp = model.get((event_id, market, line, sel))
