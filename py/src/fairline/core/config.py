@@ -77,6 +77,9 @@ class EdgeSettings(BaseModel):
     # bookmakers.yaml at load. Live board and tracker treat each pair as one source and use the
     # fresher snapshot; the backtester never loads derived books, so history cannot mix them.
     derived_references: dict[str, str] = Field(default_factory=dict)
+    # a bettable price older than the reference price it is compared with, by more than this, is
+    # skipped: a book that stopped quoting a line keeps its last price, which drifts from the sharp one
+    max_quote_gap_minutes: float = Field(default=30, gt=0)
 
     def live_quote_books(self) -> list[str]:
         return sorted(set(self.reference_books) | set(self.bettable_books) | set(self.derived_references.values()))

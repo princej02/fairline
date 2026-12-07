@@ -82,3 +82,22 @@ def test_disagreement_and_not_robust_flags():
     p[0].p_conservative = 0.44
     c = next(c for c in build_board([ev()], p, quotes, S, EX).candidates if c.selection == "home")
     assert "model_disagrees_with_market" in c.flags and "edge_not_robust" in c.flags
+
+
+def test_price_much_older_than_reference_is_skipped():
+    # William Hill stopped quoting after T0; Pinnacle kept moving. Comparing the old price with the
+    # new sharp one would show value that never existed at one moment.
+    gap = timedelta(minutes=S.max_quote_gap_minutes)
+    late = T0 + gap + timedelta(minutes=1)
+    quotes = {(1, "1X2", None): q1x2("williamhill", 2.25, 3.30, 3.40) + q1x2("pinnacle", 2.20, 3.50, 3.60, late)
+              + q1x2("skybet", 2.15, 3.40, 3.50, late - gap)}  # fmt: skip
+    b = build_board([ev()], probs(), quotes, S, EX)
+    assert not any(c.bookmaker == "williamhill" for c in b.candidates)
+    assert any(c.bookmaker == "skybet" for c in b.candidates)  # exactly at the limit still counts
+    assert b.skipped_snapshots["older_than_reference"] == 1
+
+
+def test_old_price_kept_when_there_is_no_reference():
+    quotes = {(1, "1X2", None): q1x2("williamhill", 2.25, 3.30, 3.40)}
+    b = build_board([ev()], probs(), quotes, S, EX)
+    assert any(c.bookmaker == "williamhill" and c.ref_book is None for c in b.candidates)
