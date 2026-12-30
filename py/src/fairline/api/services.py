@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import threading
 from collections import defaultdict
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import polars as pl
@@ -168,9 +169,29 @@ def _derived_notes(conn, cands, derived_books: set[str]) -> dict:
     return out
 
 
+def _live(events: list, quotes: dict, now: datetime, max_age: timedelta) -> tuple[list, dict, set[int], set[int]]:
+    """Matches that have not kicked off are priced as of now, from prices checked within max_age (the
+    Line Lab rule). Started matches keep their fixed decision time, so past boards never change.
+    Returns events, quotes, the live event ids, and the live ids whose prices were all too old."""
+    live = {e.event_id for e in events if e.starts_at > now}
+    events = [replace(e, decision_ts=now) if e.event_id in live else e for e in events]
+    kept = {k: [q for q in qs if k[0] not in live or now - q.ts < max_age] for k, qs in quotes.items()}
+    kept = {k: qs for k, qs in kept.items() if qs}
+    old = {k[0] for k in quotes if k[0] in live} - {k[0] for k in kept}
+    return events, kept, live, old
+
+
 def board(
-    conn: psycopg.Connection, config: Config, pool: str, day: str, strategy: str, offset_hours: float, bands: bool
+    conn: psycopg.Connection,
+    config: Config,
+    pool: str,
+    day: str,
+    strategy: str,
+    offset_hours: float,
+    bands: bool,
+    now: datetime | None = None,
 ) -> S.BoardOut:
+    now = now or datetime.now(UTC)
     st = config.settings
     s = st.edge
     comps = st.models.dixon_coles.pools[pool]
@@ -189,7 +210,16 @@ def board(
         )
     ids = [e.event_id for e in events]
     books = s.live_quote_books()
+    # load as of now for matches still to come, then drop what is too old to bet on
+    max_age = timedelta(minutes=st.line_lab.stale_minutes)
+    events, _, live, _ = _live(events, {}, now, max_age)
     probs, quotes = load_inputs(conn, events, books, MODEL_NAME, config_hash(st.models.dixon_coles))
+    events, quotes, live, old = _live(events, quotes, now, max_age)
+    if old:
+        notes.append(
+            f"{len(old)} upcoming {'match has' if len(old) == 1 else 'matches have'} no price checked in the last "
+            f"{st.line_lab.stale_minutes:g} minutes, so {'it is' if len(old) == 1 else 'they are'} left out"
+        )
     band_rows: dict = {}
     if bands:
         b = _bands(conn, config, pool, day, ids)
@@ -265,6 +295,7 @@ def board(
                 competition=comp_of.get(c.event_id),
                 starts_at=c.starts_at,
                 decision_ts=c.decision_ts,
+                live=c.event_id in live,
                 market=c.market,
                 line=c.line,
                 selection=c.selection,

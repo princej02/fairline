@@ -38,6 +38,7 @@ export function BoardView() {
       queryKey: ["board", pool, date, strategy, bands],
       queryFn: () => api.board(pool, date!, strategy, bands),
       enabled: Boolean(date),
+      refetchInterval: date && today && date >= today ? 60_000 : (false as const),
     })),
   });
   const [draft, setDraft] = useState<LogBetDraft | null>(null);
@@ -61,7 +62,7 @@ export function BoardView() {
       <div>
         <h1 className="text-xl font-semibold">Value board</h1>
         <p className="text-sm text-muted">
-          Every league on one page, priced 2h before each kickoff. Model EV and Pinnacle EV side by side. Only the sharp
+          Every league on one page. Matches still to come use prices checked in the last 30 minutes; started ones show prices from 2h before kickoff. Model EV and Pinnacle EV side by side. Only the sharp
           reference beat the close in the P1.4 backtest.
         </p>
       </div>
@@ -193,12 +194,12 @@ const leg = (r: BoardRow) => ({
   bookmaker: r.bookmaker, label: r.label,
 });
 
-function priceAge(oddsTs: string, decisionTs: string) {
+function priceAge(oddsTs: string, decisionTs: string, live: boolean) {
   const m = Math.max(0, (Date.parse(decisionTs) - Date.parse(oddsTs)) / 60_000);
-  if (m < 1) return "checked at pricing";
+  if (m < 1) return live ? "checked just now" : "checked at pricing";
   const h = Math.floor(m / 60);
   const text = h >= 48 ? `${Math.floor(h / 24)} days` : h ? `${h} h ${Math.floor(m % 60)} min` : `${Math.floor(m)} min`;
-  return `checked ${text} before`;
+  return `checked ${text} ${live ? "ago" : "before"}`;
 }
 
 function Row({ r, currency, onLog, onAcca, inSlip }: { r: BoardRow; currency: string; onLog: () => void; onAcca: () => void; inSlip: boolean }) {
@@ -214,7 +215,7 @@ function Row({ r, currency, onLog, onAcca, inSlip }: { r: BoardRow; currency: st
       <td className="px-3 py-2">{selectionLabel(r.market, r.selection, r.line)}</td>
       <td className="px-3 py-2">
         {book(r.bookmaker)}
-        <div className="text-xs text-muted" title="When this book's price was checked, counted back from the board's pricing time">{priceAge(r.odds_ts, r.decision_ts)}</div>
+        <div className="text-xs text-muted" title="When this book's price was checked, counted back from the board's pricing time">{priceAge(r.odds_ts, r.decision_ts, r.live)}</div>
       </td>
       <td className="num px-3 py-2 text-right">
         {odds(r.price)}
