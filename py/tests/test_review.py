@@ -56,6 +56,7 @@ def seed(conn):
     for stake, test in ((10.0, False), (99.0, True)):  # the test bet must not count anywhere
         T.log_bet(conn, CFG, [T.LegIn(EV, "1X2", "home", 2.2)], "williamhill", stake, placed, strategy="reference",
                   is_test=test)  # fmt: skip
+    conn.execute("UPDATE tracked_bet SET created_at = placed_at")  # the fixed dates pass; the real clock must not count
     conn.execute(
         "UPDATE tracked_bet_leg SET close_fair_prob = 0.5, clv = 0.1 WHERE bet_id IN (SELECT id FROM tracked_bet)"
     )

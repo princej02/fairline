@@ -187,6 +187,7 @@ def test_its_own_evidence_test_and_out_of_the_main_clv(conn):
     pinnacle(conn, PLACED - 30 * M, OPEN)
     bid = log(conn)
     single = T.log_bet(conn, CFG, [T.LegIn(EV, "1X2", "home", 2.1)], "williamhill", 5.0, PLACED, strategy="reference")
+    conn.execute("UPDATE tracked_bet SET created_at = placed_at")  # the fixed dates pass; the real clock must not count
     pinnacle(conn, KO - 15 * M, CLOSE, closing=True)
     finish(conn, 2, 1)
     later = KO + timedelta(days=2)
