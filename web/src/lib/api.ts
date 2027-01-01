@@ -38,6 +38,7 @@ export interface BoardRow {
   competition: string | null;
   starts_at: string;
   decision_ts: string;
+  live: boolean;
   market: string;
   line: number | null;
   selection: string;

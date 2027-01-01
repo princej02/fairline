@@ -47,6 +47,7 @@ class BoardRow(BaseModel):
     competition: str | None
     starts_at: datetime
     decision_ts: datetime
+    live: bool  # not kicked off: priced as of now, not at the fixed decision time
     market: str
     line: float | None
     selection: str
